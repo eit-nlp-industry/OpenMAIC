@@ -1077,37 +1077,119 @@ describe('PlaybackChromeRoot element-reference ownership', () => {
     expect(mocks.endSession).toHaveBeenCalledWith('stale-lecture');
   });
 
-  it('does not auto-start playback after its engine is superseded', async () => {
-    vi.useFakeTimers();
+  it('advances autoplay immediately and keeps playback chrome active while the next lecture initializes', async () => {
     settingsState.autoPlayLecture = true;
-    try {
+    await renderOwner();
+    act(() => mocks.engineOptions?.onComplete?.());
+    expect(stageState.setCurrentSceneId).toHaveBeenCalledWith(secondScene.id);
+    expect(mocks.canvasProps?.engineState).toBe('playing');
+    expect(mocks.roundtableProps?.playbackCompleted).toBe(false);
+    let resolveStart!: (id: string) => void;
+    mocks.startLecture.mockReturnValueOnce(
+      new Promise<string>((resolve) => {
+        resolveStart = resolve;
+      }),
+    );
+    await rerenderOwner();
+    expect(mocks.canvasProps?.engineState).toBe('playing');
+    expect(mocks.roundtableProps?.engineMode).toBe('playing');
+    expect(mocks.engineStart).not.toHaveBeenCalled();
+    await act(async () => {
+      resolveStart('next-lecture');
+      await Promise.resolve();
+    });
+    expect(mocks.engineStart).toHaveBeenCalledOnce();
+  });
+
+  it.each(['pause', 'input'] as const)(
+    'honors %s while an automatic page transition is initializing',
+    async (interrupt) => {
+      settingsState.autoPlayLecture = true;
       await renderOwner();
       act(() => mocks.engineOptions?.onComplete?.());
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1500);
-      });
-
-      let resolveStartLecture!: (sessionId: string) => void;
+      expect(stageState.setCurrentSceneId).toHaveBeenCalledWith(secondScene.id);
+      let resolveStart!: (id: string) => void;
       mocks.startLecture.mockReturnValueOnce(
         new Promise<string>((resolve) => {
-          resolveStartLecture = resolve;
+          resolveStart = resolve;
         }),
       );
       await rerenderOwner();
-
-      stageState.scenes = [scene, secondScene, interactiveScene];
-      stageState.currentSceneId = interactiveScene.id;
-      await rerenderOwner();
-
       await act(async () => {
-        resolveStartLecture('stale-auto-lecture');
+        if (interrupt === 'pause')
+          await (mocks.roundtableProps?.onPlayPause as () => Promise<void>)();
+        else (mocks.roundtableProps?.onInputActivate as () => void)();
+      });
+      expect(mocks.canvasProps?.engineState).not.toBe('playing');
+      await act(async () => {
+        resolveStart('cancelled-next-lecture');
         await Promise.resolve();
       });
-
       expect(mocks.engineStart).not.toHaveBeenCalled();
-      expect(mocks.endSession).toHaveBeenCalledWith('stale-auto-lecture');
+      expect(mocks.endSession).toHaveBeenCalledWith('cancelled-next-lecture');
+    },
+  );
+
+  it('keeps normal completion when autoplay is off or the current slide is the last', async () => {
+    await renderOwner();
+    act(() => mocks.engineOptions?.onComplete?.());
+    expect(stageState.setCurrentSceneId).not.toHaveBeenCalled();
+    expect(mocks.roundtableProps?.playbackCompleted).toBe(true);
+    settingsState.autoPlayLecture = true;
+    stageState.scenes = [scene];
+    await rerenderOwner();
+    act(() => mocks.engineOptions?.onComplete?.());
+    expect(stageState.setCurrentSceneId).not.toHaveBeenCalled();
+    expect(mocks.roundtableProps?.playbackCompleted).toBe(true);
+  });
+
+  it('ignores a completed callback from a superseded engine', async () => {
+    settingsState.autoPlayLecture = true;
+    await renderOwner();
+    const stale = mocks.engineOptions;
+    stageState.currentSceneId = secondScene.id;
+    await rerenderOwner();
+    stageState.setCurrentSceneId.mockClear();
+    act(() => stale?.onComplete?.());
+    expect(stageState.setCurrentSceneId).not.toHaveBeenCalled();
+    expect(mocks.roundtableProps?.playbackCompleted).toBe(false);
+  });
+
+  it('does not auto-start playback after its engine is superseded', async () => {
+    settingsState.autoPlayLecture = true;
+    await renderOwner();
+    let resolveStartLecture!: (sessionId: string) => void;
+    mocks.startLecture.mockReturnValueOnce(
+      new Promise<string>((resolve) => {
+        resolveStartLecture = resolve;
+      }),
+    );
+    act(() => mocks.engineOptions?.onComplete?.());
+    await rerenderOwner();
+    stageState.scenes = [scene, secondScene, interactiveScene];
+    stageState.currentSceneId = interactiveScene.id;
+    await rerenderOwner();
+    await act(async () => {
+      resolveStartLecture('stale-auto-lecture');
+      await Promise.resolve();
+    });
+    expect(mocks.engineStart).not.toHaveBeenCalled();
+    expect(mocks.endSession).toHaveBeenCalledWith('stale-auto-lecture');
+  });
+
+  it('returns to idle if the next lecture cannot initialize', async () => {
+    settingsState.autoPlayLecture = true;
+    await renderOwner();
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      mocks.startLecture.mockRejectedValueOnce(new Error('network unavailable'));
+      act(() => mocks.engineOptions?.onComplete?.());
+      await rerenderOwner();
+      expect(mocks.engineStart).not.toHaveBeenCalled();
+      expect(mocks.canvasProps?.engineState).toBe('idle');
+      expect(warning).toHaveBeenCalled();
     } finally {
-      vi.useRealTimers();
+      warning.mockRestore();
     }
   });
 

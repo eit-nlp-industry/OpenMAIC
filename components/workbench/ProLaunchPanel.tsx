@@ -26,6 +26,8 @@ import { ArrowUp } from 'lucide-react';
 import { toast } from 'sonner';
 import { useI18n } from '@/lib/hooks/use-i18n';
 import { cn } from '@/lib/utils/cn';
+import { PptxProcessingOptions } from '@/components/workbench/pptx-processing-options';
+import { tagPptxMode, type PptxMode } from '@/lib/workbench/pptx-mode';
 import {
   composerImagesFromClipboard,
   composerImagesFromDrop,
@@ -137,6 +139,7 @@ export function ProLaunchPanel({
   const { t } = useI18n();
   const [prompt, setPrompt] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [pptxMode, setPptxMode] = useState<PptxMode>('import');
   /** Invalidates a slow create when this panel is reset or sends again. */
   const requestGeneration = useRef(0);
   /** A create is in flight from this composer (see `submit`). */
@@ -459,7 +462,9 @@ export function ProLaunchPanel({
     try {
       const session = await createWorkbenchSession({
         prompt: text,
-        ...(materials.materials.length ? { materials: materials.materials } : {}),
+        ...(materials.materials.length
+          ? { materials: tagPptxMode(materials.materials, pptxMode) }
+          : {}),
         ...(courseRefs.length ? { courseRefs } : {}),
       });
       // A create that was overtaken (the composer was reset meanwhile) or whose
@@ -483,6 +488,12 @@ export function ProLaunchPanel({
 
   return (
     <div data-testid="pro-launch-panel" className="flex w-full flex-col gap-3 text-left">
+      <PptxProcessingOptions
+        mode={pptxMode}
+        onModeChange={setPptxMode}
+        disabled={submitting}
+        testId="pro-launch"
+      />
       {/* ── The composer. It is the card: one border on this whole surface. ──
           Chrome mirrors the classic face's card so the two sides read as one
           object; the violet seam is the only Pro tell. */}

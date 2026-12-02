@@ -1,3 +1,4 @@
+import { withPptxProcessing, pptxMaterialsForTurn } from './pptx-processing';
 /**
  * Lease-coordinated background execution for durable agent conversations.
  *
@@ -1504,6 +1505,7 @@ async function executeSession(
       detachedSkills,
       openingMessageSeq,
     } = await readAgentMessageLog(store, id);
+    const pptxMessages = new Map(loggedMessages.map((message) => [message.seq, message]));
     let deliveredThrough = meta.deliveredUserMessageSeq ?? 0;
     // Each durable message's interface language (#1880), filled as the run
     // reads messages; `localeThrough` decides which one is in effect.
@@ -1947,7 +1949,10 @@ async function executeSession(
               roster: ROSTER_TOOLS_PROMPT,
               voice: voiceCloneToolsPrompt(),
             }),
-            wrapTools: (rawTools) => withCourseGenerationNotice(rawTools, courseGenerations),
+            wrapTools: (rawTools) =>
+              withPptxProcessing(withCourseGenerationNotice(rawTools, courseGenerations), () =>
+                pptxMaterialsForTurn(pptxMessages.values(), skillMessageSeq),
+              ),
           });
 
           const systemPromptForTurn = () =>
@@ -2214,6 +2219,7 @@ async function executeSession(
       // between them is left for the next serialized drain, while the lease
       // snapshot prevents steering after ownership has already changed.
       const all = await listAgentUserMessages(store, id);
+      for (const message of all) pptxMessages.set(message.seq, message);
       const current = await store.getSession(id);
       if (awaitingLearner()) return 0;
       if (!leaseMatches(current, WORKER_ID, attempt)) {

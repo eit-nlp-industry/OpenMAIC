@@ -47,6 +47,25 @@ async function hydrate(state: Record<string, unknown>, version: number) {
   return useSettingsStore;
 }
 
+describe('continuous playback defaults and upgrade', () => {
+  it('enables continuous playback for a fresh browser', async () => {
+    const { useSettingsStore: store } = await import('@/lib/store/settings');
+    await store.persist.rehydrate();
+    expect(store.getState().autoPlayLecture).toBe(true);
+  });
+
+  it('enables continuous playback once for the previous default-off settings', async () => {
+    const store = await hydrate({ autoPlayLecture: false, playbackSpeed: 1.25 }, 7);
+    expect(store.getState().autoPlayLecture).toBe(true);
+    expect(store.getState().playbackSpeed).toBe(1.25);
+  });
+
+  it('preserves an explicit opt-out after the upgrade', async () => {
+    const store = await hydrate({ autoPlayLecture: false }, 8);
+    expect(store.getState().autoPlayLecture).toBe(false);
+  });
+});
+
 describe('settings store v6 → v7', () => {
   it('gives the shared page list the fold from Learn and the width from Edit', async () => {
     const store = await hydrate(
@@ -76,7 +95,7 @@ describe('settings store v4 → v5', () => {
         'settings-storage',
         'account',
       );
-      expect(blob?.version).toBe(7);
+      expect(blob?.version).toBe(8);
       expect(blob?.state.asrLanguage).toBe('');
     });
   });
@@ -155,7 +174,7 @@ describe('settings store v4 → v5', () => {
         'account',
       );
       expect(blob?.state.playbackSpeed).toBe(1.25);
-      expect(blob?.version).toBe(7);
+      expect(blob?.version).toBe(8);
       expect(JSON.stringify(blob)).not.toContain('sk-');
     });
   });
@@ -203,7 +222,7 @@ describe('settings store v4 → v5', () => {
         'settings-storage',
         'account',
       );
-      expect(blob?.version).toBe(7);
+      expect(blob?.version).toBe(8);
       expect(JSON.stringify(blob?.state)).toContain('sk-kept');
     });
     expect(JSON.stringify(warn.mock.calls)).not.toContain('sk-kept');

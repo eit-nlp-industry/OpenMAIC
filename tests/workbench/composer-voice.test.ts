@@ -11,7 +11,8 @@
 import { act, createElement, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { COMPOSER_INPUT } from './_composer-driver';
+import { COMPOSER_INPUT, setComposerText } from './_composer-driver';
+import { useSettingsStore } from '@/lib/store/settings';
 
 let mockAsrAvailable = true;
 let lastSpeechProps: {
@@ -282,4 +283,152 @@ describe('WorkbenchChat and ProLaunchPanel voice input wiring', () => {
     expect(handle.value).toBe('Build a lesson on photosynthesis');
     expect(posts).toEqual([]);
   });
+});
+
+describe('launch classroom configuration', () => {
+  it.each([true, false])(
+    'shows and updates the real continuous playback=%s setting before launch',
+    async (continuous) => {
+      useSettingsStore.setState({ autoPlayLecture: !continuous });
+      const requests: Record<string, unknown>[] = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+          if (init?.method === 'POST') {
+            requests.push(JSON.parse(String(init.body)));
+            return Response.json({ id: 'ses-config', stageId: 'stage-config', status: 'queued' });
+          }
+          return Response.json({ enabled: true });
+        }),
+      );
+      const created = vi.fn();
+      const host = mountNode(
+        createElement(ProLaunchPanel, {
+          onSessionCreated: created,
+          materialSeed: {
+            key: 123,
+            target: { kind: 'home' },
+            material: {
+              materialId: 'mat-ppt',
+              name: 'lesson.pptx',
+              bytes: 123,
+            },
+          },
+        }),
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const mode = host.querySelector('[data-testid="pro-launch-pptx-mode"]') as HTMLSelectElement;
+      expect(mode).not.toBeNull();
+      expect(Array.from(mode.options).map((option) => option.value)).toEqual([
+        'reference',
+        'import',
+      ]);
+      const autoplay = host.querySelector(
+        '[data-testid="pro-launch-continuous-playback"]',
+      ) as HTMLInputElement;
+      expect(autoplay.checked).toBe(!continuous);
+      act(() => {
+        mode.value = 'import';
+        mode.dispatchEvent(new Event('change', { bubbles: true }));
+        autoplay.click();
+        setComposerText(host.querySelector(COMPOSER_INPUT)!, 'Teach this deck');
+      });
+      expect(useSettingsStore.getState().autoPlayLecture).toBe(continuous);
+      await act(async () => {
+        (host.querySelector('[data-testid="pro-launch-start"]') as HTMLButtonElement).click();
+        await Promise.resolve();
+      });
+      expect(created).toHaveBeenCalledWith('ses-config');
+      expect(requests[0].prompt).toBe('Teach this deck');
+      expect(requests[0].pptxMode).toBe('import');
+      expect(requests[0].materialIds).toEqual(['mat-ppt']);
+      expect(useSettingsStore.getState().autoPlayLecture).toBe(continuous);
+    },
+  );
+});
+
+describe('PPT options inside an existing conversation', () => {
+  it.each(['reference', 'import'] as const)(
+    'sends a newly attached PPTX using %s mode and controls playback immediately',
+    async (modeValue) => {
+      useSettingsStore.setState({ autoPlayLecture: false });
+      useWorkbenchStore.getState().attach('ses-1', 'stage-1');
+      useWorkbenchStore.setState({ replaying: false, status: 'succeeded' });
+      const requests: Record<string, unknown>[] = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+          if (init?.method === 'POST') {
+            requests.push(JSON.parse(String(init.body)));
+            return Response.json({
+              id: 'ses-1',
+              elementRefsAccepted: true,
+              courseRefsAccepted: true,
+            });
+          }
+          return Response.json({ enabled: true });
+        }),
+      );
+      const host = mountNode(
+        createElement(
+          WorkbenchCourseNavigationProvider,
+          {
+            navigation: {
+              activeCourseId: null,
+              courseOptions: [],
+              openCourse: () => {},
+              lookupCourse: () => null,
+            },
+          } as never,
+          createElement(WorkbenchChat, {
+            hosted: true,
+            conversation: 'ses-1',
+            materialSeed: {
+              key: 456,
+              target: { kind: 'chat', ownerKey: 'ses-1' },
+              material: {
+                materialId: 'mat-ppt',
+                name: 'lesson.pptx',
+                bytes: 123,
+              },
+            },
+          }),
+        ),
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const mode = host.querySelector('[data-testid="workbench-pptx-mode"]') as HTMLSelectElement;
+      expect(mode).not.toBeNull();
+      expect(Array.from(mode.options).map((option) => option.value)).toEqual([
+        'reference',
+        'import',
+      ]);
+      const autoplay = host.querySelector(
+        '[data-testid="workbench-continuous-playback"]',
+      ) as HTMLInputElement;
+      expect(autoplay.checked).toBe(false);
+      act(() => {
+        mode.value = modeValue;
+        mode.dispatchEvent(new Event('change', { bubbles: true }));
+        autoplay.click();
+        setComposerText(host.querySelector(COMPOSER_INPUT)!, 'Teach this deck');
+      });
+      expect(useSettingsStore.getState().autoPlayLecture).toBe(true);
+      // A change from the classroom controls must also update this checkbox.
+      await act(async () => {
+        useSettingsStore.getState().setAutoPlayLecture(false);
+      });
+      expect(autoplay.checked).toBe(false);
+      await act(async () => {
+        (host.querySelector('[data-testid="workbench-send"]') as HTMLButtonElement).click();
+        await Promise.resolve();
+      });
+      expect(requests[0].materialIds).toEqual(['mat-ppt']);
+      expect(requests[0].text).toBe('Teach this deck');
+      expect(requests[0].pptxMode).toBe(modeValue);
+    },
+  );
 });

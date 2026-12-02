@@ -33,6 +33,10 @@ export const workbenchEn = {
     backToWorkspace: 'Back to workspace',
   },
   launch: {
+    pptxMode: 'PPT processing',
+    pptxReference: 'Use as reference material',
+    pptxImport: 'Import original slides',
+    continuousPlayback: 'Continuous classroom playback',
     createFailed: 'Could not create the task. Please try again.',
     unknownSkill: 'That skill is no longer available. Retrying without it.',
   },
@@ -453,6 +457,10 @@ type LocaleShape<T> = {
 export const workbenchZh = {
   common: { loading: '加载中', send: '发送', backToWorkspace: '返回工作台' },
   launch: {
+    pptxMode: 'PPT 处理方式',
+    pptxReference: '作为参考资料，生成新页面',
+    pptxImport: '直接导入原 PPT 页面',
+    continuousPlayback: '课堂连续播放',
     createFailed: '创建任务失败，请重试',
     unknownSkill: '这个 Skill 已不存在，正在移除它并重试',
   },

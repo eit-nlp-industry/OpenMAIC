@@ -30,6 +30,8 @@ import { toast } from 'sonner';
 import { useI18n } from '@/lib/hooks/use-i18n';
 import { WORKBENCH_CHAT_MIN_PX } from '@/lib/edit/contain-box';
 import { cn } from '@/lib/utils/cn';
+import { PptxProcessingOptions } from '@/components/workbench/pptx-processing-options';
+import { tagPptxMode, type PptxMode } from '@/lib/workbench/pptx-mode';
 import {
   useElementRefsForSession,
   useElementRefsOwnerLifecycle,
@@ -285,6 +287,7 @@ export function WorkbenchChat({
   const displayedPlan = retainedTranscript?.plan ?? plan;
 
   const [draft, setDraft] = useState('');
+  const [pptxMode, setPptxMode] = useState<PptxMode>('import');
   /**
    * Where the caret is in the box.
    *
@@ -1235,7 +1238,12 @@ export function WorkbenchChat({
     setSlashDismissed(null);
     setMentionDismissed(null);
     setMentionOpen(false);
-    const result = await submit(text, selectedMaterials, selectedRefs, selectedCourses);
+    const result = await submit(
+      text,
+      tagPptxMode(selectedMaterials, pptxMode),
+      selectedRefs,
+      selectedCourses,
+    );
     // A hand-over started a new draft meanwhile and already cleared this one's
     // text, picks and references, or the composer moved to another
     // conversation: nothing it shows now is this send's to settle or restore.
@@ -1427,6 +1435,12 @@ export function WorkbenchChat({
                   materials.addFiles(images);
                 }}
               >
+                <PptxProcessingOptions
+                  mode={pptxMode}
+                  onModeChange={setPptxMode}
+                  disabled={!canSend || busy || materials.busy}
+                  testId="workbench"
+                />
                 {/* The composer's context block: everything attached to the next
                     message, in one pill vocabulary (see `composer-pill`), INSIDE
                     the box it is attached to so it can never overlap the

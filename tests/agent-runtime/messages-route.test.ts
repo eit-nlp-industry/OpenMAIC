@@ -230,3 +230,31 @@ it('does not expose or control a teaching session through the generic API', asyn
   expect(mocks.postUserMessage).not.toHaveBeenCalled();
   expect(mocks.scheduleConversationTitle).not.toHaveBeenCalled();
 });
+
+describe('explicit PPTX processing mode', () => {
+  it('rejects an unsupported processing mode before writing a message', async () => {
+    const response = await call({ prompt: 'Teach this', text: 'Teach this', pptxMode: 'other' });
+    expect(response.status).toBe(400);
+    expect(mocks.postUserMessage).not.toHaveBeenCalled();
+  });
+  it.each(['reference', 'import'])(
+    'persists %s only on real PPTX attachments without changing the user text',
+    async (pptxMode) => {
+      mocks.bindOwnerMaterialsToSession.mockResolvedValueOnce([
+        { materialId: 'mat-ppt', originalName: 'lesson.pptx', bytes: 123 },
+        { materialId: 'mat-pdf', originalName: 'notes.pdf', bytes: 123 },
+      ]);
+      const response = await call({
+        prompt: 'Teach this',
+        text: 'Teach this',
+        materialIds: ['mat-ppt', 'mat-pdf'],
+        pptxMode,
+      });
+      expect(response.status).toBe(202);
+      const message = mocks.postUserMessage.mock.calls[0][1];
+      expect(message.text).toBe('Teach this');
+      expect(message.materials[0]).toMatchObject({ materialId: 'mat-ppt', pptxMode });
+      expect(message.materials[1]).not.toHaveProperty('pptxMode');
+    },
+  );
+});

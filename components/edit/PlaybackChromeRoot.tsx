@@ -487,6 +487,12 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
     const sceneEpochRef = useRef(0);
     // When true, the next engine init will auto-start playback (for auto-play scene advance)
     const autoStartRef = useRef(false);
+    // Keep the controls active across automatic page handoffs, including async setup.
+    const [isAutoAdvancing, setIsAutoAdvancing] = useState(false);
+    const cancelAutoAdvance = useCallback(() => {
+      autoStartRef.current = false;
+      setIsAutoAdvancing(false);
+    }, []);
     // Discussion buffer-level pause state (distinct from soft-pause which aborts SSE)
     const [isDiscussionPaused, setIsDiscussionPaused] = useState(false);
 
@@ -852,6 +858,7 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
           !!currentScene?.actions &&
           (currentScene.actions.length > 0 || currentScene.type === 'slide');
         if (!currentScene || !hasPlayableActions) {
+          if (currentScene) cancelAutoAdvance();
           setEngineMode('idle');
           activeSceneIdRef.current = currentSceneId;
 
@@ -990,56 +997,32 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
           },
           getPlaybackSpeed: () => useSettingsStore.getState().playbackSpeed || 1,
           onComplete: () => {
-            // lectureSpeech intentionally NOT cleared — last sentence stays visible
-            // until scene transition (auto-play) or user restarts. Scene change
-            // effect handles the reset.
+            if (engineRef.current !== engine) return;
             updateCurrentPlaybackActionIndex(currentScene.actions?.length ?? 0);
             clearSceneResumePosition(currentScene.id);
-            setPlaybackCompleted(true);
 
-            // End lecture session on playback complete
             if (lectureSessionIdRef.current) {
               chatAreaRef.current?.endSession(lectureSessionIdRef.current);
               lectureSessionIdRef.current = null;
             }
-            // Auto-play: advance to next scene after a short pause
-            const { autoPlayLecture } = useSettingsStore.getState();
-            if (autoPlayLecture) {
-              setTimeout(() => {
-                const stageState = useStageStore.getState();
-                if (!useSettingsStore.getState().autoPlayLecture) return;
-                const allScenes = stageState.scenes;
-                const curId = stageState.currentSceneId;
-                const idx = allScenes.findIndex((s) => s.id === curId);
-                if (idx >= 0 && idx < allScenes.length - 1) {
-                  const currentScene = allScenes[idx];
-                  if (
-                    currentScene.type === 'quiz' ||
-                    currentScene.type === 'interactive' ||
-                    currentScene.type === 'pbl'
-                  ) {
-                    return;
-                  }
-                  autoStartRef.current = true;
-                  stageState.setCurrentSceneId(allScenes[idx + 1].id);
-                } else if (
-                  idx === allScenes.length - 1 &&
-                  stageState.generatingOutlines.length > 0
-                ) {
-                  // Last scene exhausted but next is still generating — go to pending page
-                  const currentScene = allScenes[idx];
-                  if (
-                    currentScene.type === 'quiz' ||
-                    currentScene.type === 'interactive' ||
-                    currentScene.type === 'pbl'
-                  ) {
-                    return;
-                  }
-                  autoStartRef.current = true;
-                  stageState.setCurrentSceneId(PENDING_SCENE_ID);
-                }
-              }, 1500);
+            // A continuous lesson hands off immediately instead of showing a completed page.
+            const stageState = useStageStore.getState();
+            const idx = stageState.scenes.findIndex((scene) => scene.id === currentScene.id);
+            const nextScene = idx >= 0 ? stageState.scenes[idx + 1] : undefined;
+            const nextPending =
+              idx === stageState.scenes.length - 1 && stageState.generatingOutlines.length > 0;
+            if (
+              useSettingsStore.getState().autoPlayLecture &&
+              currentScene.type === 'slide' &&
+              (nextScene || nextPending)
+            ) {
+              setPlaybackCompleted(false);
+              autoStartRef.current = true;
+              setIsAutoAdvancing(true);
+              stageState.setCurrentSceneId(nextScene?.id ?? PENDING_SCENE_ID);
+              return;
             }
+            setPlaybackCompleted(true);
             // The last page finished: the course's end, autoplay or not.
             const finishedSceneId = currentScene.id;
             const finishedType = currentScene.type;
@@ -1060,21 +1043,26 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
 
         // Auto-start if triggered by auto-play scene advance
         if (autoStartRef.current) {
-          autoStartRef.current = false;
           (async () => {
             const chatArea = chatAreaRef.current;
             if (currentScene && chatArea) {
               const sessionId = await chatArea.startLecture(currentScene.id);
-              if (engineRef.current !== engine) {
+              if (engineRef.current !== engine || !autoStartRef.current) {
                 await chatArea.endSession(sessionId);
                 return;
               }
               lectureSessionIdRef.current = sessionId;
               lectureActionCounterRef.current = 0;
             }
-            if (engineRef.current !== engine) return;
+            if (engineRef.current !== engine || !autoStartRef.current) return;
+            autoStartRef.current = false;
             engine.start();
-          })();
+            setIsAutoAdvancing(false);
+          })().catch((error) => {
+            if (engineRef.current !== engine) return;
+            cancelAutoAdvance();
+            console.warn('Failed to continue playback on the next page:', error);
+          });
         } else {
           // Load saved playback state and restore position (but never auto-play).
           if (savedResumeActionIndex > 0 && engine.canJumpToAction(savedResumeActionIndex)) {
@@ -1179,11 +1167,12 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
       return agent?.role !== 'teacher';
     }, [speakingAgentId]);
 
+    const displayEngineMode = isAutoAdvancing ? 'playing' : engineMode;
     // Centralised derived playback view
     const playbackView = useMemo(
       () =>
         computePlaybackView({
-          engineMode,
+          engineMode: displayEngineMode,
           lectureSpeech,
           liveSpeech,
           speakingAgentId,
@@ -1198,7 +1187,7 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
           sessionType: chatSessionType,
         }),
       [
-        engineMode,
+        displayEngineMode,
         lectureSpeech,
         liveSpeech,
         speakingAgentId,
@@ -1223,6 +1212,7 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
     const gatedSceneSwitch = useCallback(
       async (targetSceneId: string): Promise<boolean> => {
         const requestId = ++sceneSwitchRequestRef.current;
+        if (isAutoAdvancing) cancelAutoAdvance();
         if (targetSceneId === currentSceneId) {
           setPendingSceneId(null);
           return false;
@@ -1236,7 +1226,7 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
         setCurrentSceneId(targetSceneId);
         return true;
       },
-      [currentSceneId, isTopicActive, setCurrentSceneId],
+      [currentSceneId, isTopicActive, setCurrentSceneId, isAutoAdvancing, cancelAutoAdvance],
     );
 
     /** User confirmed scene switch via AlertDialog */
@@ -1264,6 +1254,10 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
 
     // play/pause toggle
     const handlePlayPause = useCallback(async () => {
+      if (isAutoAdvancing) {
+        cancelAutoAdvance();
+        return;
+      }
       const engine = engineRef.current;
       if (!engine) return;
 
@@ -1304,7 +1298,13 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
           engine.continuePlayback();
         }
       }
-    }, [playbackCompleted, currentScene, saveSceneResumePosition]);
+    }, [
+      playbackCompleted,
+      currentScene,
+      saveSceneResumePosition,
+      isAutoAdvancing,
+      cancelAutoAdvance,
+    ]);
 
     // get scene information
     const isPendingScene = currentSceneId === PENDING_SCENE_ID;
@@ -1886,7 +1886,7 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
 
     // Map engine mode to the CanvasArea's expected engine state
     const canvasEngineState = (() => {
-      switch (engineMode) {
+      switch (displayEngineMode) {
         case 'playing':
         case 'live':
           return 'playing';
@@ -2201,7 +2201,7 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
                 idleText={firstSpeechText}
                 playbackCompleted={playbackCompleted}
                 discussionRequest={discussionRequest}
-                engineMode={engineMode}
+                engineMode={displayEngineMode}
                 isStreaming={chatIsStreaming}
                 audioIndicatorState={audioIndicatorState}
                 audioAgentId={audioAgentId}
@@ -2225,6 +2225,7 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
                 isTopicPending={isTopicPending}
                 canSendMessage={canSendReferencedMessage}
                 onMessageSend={async (msg) => {
+                  if (isAutoAdvancing) cancelAutoAdvance();
                   const draft = showElementReference ? draftElementReferenceRef.current : null;
                   const elementReferenceSnapshot: ElementReferenceSendSnapshot | undefined = draft
                     ? {
@@ -2295,6 +2296,7 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
                   handleContinueDiscussion();
                 }}
                 onInputActivate={() => {
+                  if (isAutoAdvancing) cancelAutoAdvance();
                   // Level-1 pause: freeze buffer tick + TTS audio while SSE keeps buffering.
                   // User resumes manually via Space / pause button after closing the input.
                   // No isDiscussionPaused guard — always attempt to pause the buffer.

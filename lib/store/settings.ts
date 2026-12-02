@@ -32,7 +32,7 @@ import {
 import { keepUnimported } from '@/lib/legacy-browser-import/model-settings-unimported';
 
 /** Persisted-blob version for zustand's `persist` `migrate` ladder. */
-const SETTINGS_PERSIST_VERSION = 7;
+const SETTINGS_PERSIST_VERSION = 8;
 
 /**
  * Bound after the store exists; see `onWriteRefused` for why it is not inlined.
@@ -287,7 +287,7 @@ export const useSettingsStore = create<SettingsState>()(
       // Playback controls
       ttsMuted: false,
       ttsVolume: 1,
-      autoPlayLecture: false,
+      autoPlayLecture: true,
       playbackSpeed: 1,
 
       // Agents
@@ -372,6 +372,9 @@ export const useSettingsStore = create<SettingsState>()(
         if (version < 7 && typeof state.editRailWidth === 'number') {
           next.sidebarWidth = state.editRailWidth;
         }
+        // v7 → v8: continuous lessons default to on in existing browsers too.
+        // A later explicit opt-out is saved at v8 and remains unchanged.
+        if (version < 8) next.autoPlayLecture = true;
         return next;
       },
       // Only known preference fields reach the state; anything else a blob

@@ -1,3 +1,4 @@
+import { isPptxMode, tagPptxMode } from '@/lib/workbench/pptx-mode';
 import { isPBLRoleSession } from '@/lib/pbl/v3/session-kind';
 /** Agent runtime control plane for durable follow-up messages. */
 import { assertWorkspaceModelsAuthorized } from '@/lib/server/model-config/runtime';
@@ -43,6 +44,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     let body: {
       text?: string;
       materialIds?: unknown;
+      pptxMode?: unknown;
       elementRefs?: unknown;
       courseRefs?: unknown;
       /** The interface language the message is sent from; an unsupported value is ignored. */
@@ -62,6 +64,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       (!Array.isArray(body.materialIds) || body.materialIds.some((id) => typeof id !== 'string'))
     ) {
       const response = apiError('INVALID_REQUEST', 400, 'materialIds must be an array of strings');
+      responseHeaders.forEach((value, name) => response.headers.append(name, value));
+      return response;
+    }
+    if (body.pptxMode !== undefined && !isPptxMode(body.pptxMode)) {
+      const response = apiError('INVALID_REQUEST', 400, 'pptxMode must be reference or import');
       responseHeaders.forEach((value, name) => response.headers.append(name, value));
       return response;
     }
@@ -117,7 +124,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         id,
         {
           text,
-          ...(materials.length ? { materials } : {}),
+          ...(materials.length
+            ? {
+                materials: tagPptxMode(
+                  materials,
+                  isPptxMode(body.pptxMode) ? body.pptxMode : undefined,
+                ),
+              }
+            : {}),
           ...(decodedElementRefs.refs.length ? { elementRefs: decodedElementRefs.refs } : {}),
           ...(decodedCourseRefs.refs.length ? { courseRefs: decodedCourseRefs.refs } : {}),
           ...(locale ? { locale } : {}),

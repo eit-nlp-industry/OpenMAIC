@@ -1,5 +1,7 @@
 'use client';
 
+import { pptxModeForMaterials, type PptxMode } from './pptx-mode';
+
 /**
  * Workbench session store — the browser's fold over a PR1 agent-runtime job's
  * durable event log (`/api/agent/sessions/:id/events`).
@@ -2128,6 +2130,9 @@ export async function createWorkbenchSession(input: {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       prompt: input.prompt,
+      ...(pptxModeForMaterials(input.materials ?? [])
+        ? { pptxMode: pptxModeForMaterials(input.materials ?? []) }
+        : {}),
       ...(input.skill ? { skill: input.skill } : {}),
       ...(input.courseRefs?.length ? { courseRefs: input.courseRefs } : {}),
       ...(input.stageId ? { stageId: input.stageId } : {}),
@@ -2282,6 +2287,7 @@ export async function postWorkbenchMessage(
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       text,
+      ...(pptxModeForMaterials(materials) ? { pptxMode: pptxModeForMaterials(materials) } : {}),
       ...(materials.length
         ? { materialIds: materials.map((material) => material.materialId) }
         : {}),
@@ -2309,6 +2315,7 @@ export interface WorkbenchMaterial {
   materialId: string;
   name: string;
   bytes: number;
+  pptxMode?: PptxMode;
   mimeType?: string;
   extractionStatus?: 'idle' | 'pending' | 'running' | 'done' | 'failed';
 }

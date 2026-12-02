@@ -1,3 +1,4 @@
+import { isPptxMode, tagPptxMode } from '@/lib/workbench/pptx-mode';
 /**
  * Agent runtime control plane for session creation and listing.
  *
@@ -35,6 +36,7 @@ interface CreateSessionBody {
   existingCourse?: boolean;
   /** Existing owner-library uploads to bind before the first run is queued. */
   materialIds?: unknown;
+  pptxMode?: unknown;
   /** Classrooms named on the opening message. */
   courseRefs?: unknown;
   /** The interface language the conversation starts in; an unsupported value is ignored. */
@@ -79,6 +81,9 @@ export async function POST(req: NextRequest) {
     (!Array.isArray(body.materialIds) || body.materialIds.some((id) => typeof id !== 'string'))
   ) {
     return apiError('INVALID_REQUEST', 400, 'materialIds must be an array of strings');
+  }
+  if (body.pptxMode !== undefined && !isPptxMode(body.pptxMode)) {
+    return apiError('INVALID_REQUEST', 400, 'pptxMode must be reference or import');
   }
   const materialIds = [...new Set(((body.materialIds ?? []) as string[]).map((id) => id.trim()))];
   if (materialIds.length > 20 || materialIds.some((id) => !id)) {
@@ -197,7 +202,14 @@ export async function POST(req: NextRequest) {
         meta.id,
         {
           text: openingText,
-          ...(materials.length ? { materials } : {}),
+          ...(materials.length
+            ? {
+                materials: tagPptxMode(
+                  materials,
+                  isPptxMode(body.pptxMode) ? body.pptxMode : undefined,
+                ),
+              }
+            : {}),
           ...(decodedCourseRefs.refs.length ? { courseRefs: decodedCourseRefs.refs } : {}),
           ...(locale ? { locale } : {}),
         },
