@@ -10,6 +10,9 @@ services:
     dns:
       - 223.5.5.5
       - 114.114.114.114
+    # Host processes (`pnpm dev`) reach this same database. Loopback only.
+    ports:
+      - '127.0.0.1:5432:5432'
 
 # This host has used up Docker's default address pools.
 networks:
