@@ -1,0 +1,23 @@
+# Local to this host. The Docker daemon DNS (10.37.0.21) does not answer
+# queries from containers, so the image build and the running app use the
+# host's upstream resolvers instead.
+services:
+  openmaic:
+    dns:
+      - 223.5.5.5
+      - 114.114.114.114
+  postgres:
+    dns:
+      - 223.5.5.5
+      - 114.114.114.114
+
+# This host has used up Docker's default address pools.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.16.10.0/24
+  render:
+    ipam:
+      config:
+        - subnet: 172.16.11.0/24
