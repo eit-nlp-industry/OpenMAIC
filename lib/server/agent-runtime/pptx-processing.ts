@@ -40,8 +40,59 @@ function refused(text: string) {
 export function withPptxProcessing(
   tools: AgentTool[],
   materialsForTurn: () => readonly unknown[],
+  options: { hasTts: boolean } = { hasTts: false },
 ): AgentTool[] {
   const importer = tools.find((tool) => tool.name === 'import_pptx');
+  const actionGenerator = tools.find((tool) => tool.name === 'generate_actions');
+  async function importWithActions(
+    callId: string,
+    params: Record<string, unknown>,
+    signal?: AbortSignal,
+  ) {
+    const imported = await importer!.execute(callId, params as never, signal);
+    if ('isError' in imported && imported.isError) return imported;
+    const receipt = imported.details as {
+      reused?: boolean;
+      pageOrders: number[];
+      truncated?: boolean;
+    };
+    if (receipt.reused) {
+      return {
+        ...imported,
+        content: [
+          {
+            type: 'text' as const,
+            text: 'This PPTX is already imported. Existing pages and actions were kept; no narration was regenerated. Use patch_stage only for requested corrections.',
+          },
+        ],
+      };
+    }
+    const content = [] as typeof imported.content;
+    for (const order of [...receipt.pageOrders].sort((a, b) => a - b)) {
+      const generated = await actionGenerator!.execute(
+        `${callId}:actions:${order}`,
+        {
+          stageId: params.stageId,
+          order,
+          useSourceNotes: true,
+          synthesizeAudio: options.hasTts,
+        } as never,
+        signal,
+      );
+      if ('isError' in generated && generated.isError) return generated;
+      content.push(...generated.content);
+    }
+    return {
+      ...imported,
+      content: [
+        {
+          type: 'text' as const,
+          text: `Imported ${receipt.pageOrders.length} original PPTX pages and generated their playback actions in page order.${receipt.truncated ? ' The PPTX exceeded the import page limit and was truncated.' : ''} Do not regenerate these pages or actions unless requested. Use patch_stage for targeted corrections.`,
+        },
+        ...content,
+      ],
+    };
+  }
   return tools.map(
     (tool) =>
       ({
@@ -60,8 +111,15 @@ export function withPptxProcessing(
             );
           }
           const imports = selected.filter((m) => m.pptxMode === 'import');
-          if (!imports.length || (tool.name !== 'create_stage' && tool.name !== 'generate_scene'))
+          if (!imports.length) return tool.execute(...args);
+          const directImport =
+            tool.name === 'import_pptx' &&
+            imports.some((material) => material.materialId === params.materialId);
+          if (!directImport && tool.name !== 'create_stage' && tool.name !== 'generate_scene')
             return tool.execute(...args);
+          if (!importer || !actionGenerator)
+            return refused('Direct PPTX import requires both import_pptx and generate_actions.');
+          if (directImport) return importWithActions(callId, params, signal);
           const created = tool.name === 'create_stage' ? await tool.execute(...args) : undefined;
           const result = created as
             | { isError?: boolean; details?: { stageId?: string }; content?: unknown[] }
@@ -74,9 +132,9 @@ export function withPptxProcessing(
             );
           const importContent: unknown[] = [];
           for (const material of imports) {
-            const imported = await importer.execute(
+            const imported = await importWithActions(
               `${callId}:pptx:${material.materialId}`,
-              { stageId, materialId: material.materialId } as never,
+              { stageId, materialId: material.materialId },
               signal,
             );
             const receipt = imported as { isError?: boolean; content?: unknown[] };
@@ -85,7 +143,7 @@ export function withPptxProcessing(
           }
           if (tool.name === 'generate_scene')
             return refused(
-              `Original PPTX pages are already imported into ${stageId}. Page regeneration is disabled in import mode; use read_stage, generate_actions and generate_tts for narration and spotlight/laser actions.`,
+              `Original PPTX pages are already imported into ${stageId}. Page regeneration is disabled in import mode; playback actions have already been generated. Use read_stage and patch_stage for targeted corrections.`,
             );
           return { ...result, content: [...(result?.content ?? []), ...importContent] };
         },

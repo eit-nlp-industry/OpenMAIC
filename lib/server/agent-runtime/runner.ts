@@ -1950,8 +1950,10 @@ async function executeSession(
               voice: voiceCloneToolsPrompt(),
             }),
             wrapTools: (rawTools) =>
-              withPptxProcessing(withCourseGenerationNotice(rawTools, courseGenerations), () =>
-                pptxMaterialsForTurn(pptxMessages.values(), skillMessageSeq),
+              withPptxProcessing(
+                withCourseGenerationNotice(rawTools, courseGenerations),
+                () => pptxMaterialsForTurn(pptxMessages.values(), skillMessageSeq),
+                { hasTts: capabilities.isAvailable('tts') },
               ),
           });
 
