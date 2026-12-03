@@ -30,6 +30,7 @@ interface CanvasAreaProps extends CanvasToolbarProps {
   readonly mobileCourseName?: string;
   readonly onMobileBack?: () => void;
   readonly mobileSpeech?: string | null;
+  readonly liveWhiteboard?: boolean;
   readonly currentScene: Scene | null;
   readonly mode: StageMode;
   readonly hideToolbar?: boolean;
@@ -52,6 +53,7 @@ export function CanvasArea({
   mobileCourseName,
   onMobileBack,
   mobileSpeech,
+  liveWhiteboard,
   currentScene,
   currentSceneIndex,
   scenesCount,
@@ -445,6 +447,7 @@ export function CanvasArea({
               isOpen={whiteboardOpen}
               onClose={onWhiteboardClose}
               mobile={mobile}
+              live={liveWhiteboard}
               elementPickActive={elementPickActive && whiteboardOpen}
               whiteboardElementReference={whiteboardElementReference}
               onPickElement={onPickWhiteboardElement}

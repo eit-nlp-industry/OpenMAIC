@@ -3,13 +3,14 @@ import { ActionEngine } from '@/lib/action/engine';
 import { PlaybackEngine } from '@/lib/playback/engine';
 import type { StageStore } from '@/lib/api/stage-api';
 import type { Action } from '@/lib/types/action';
-import type { Scene } from '@/lib/types/stage';
+import type { Scene, Whiteboard } from '@/lib/types/stage';
 import type { AudioPlayer } from '@/lib/utils/audio-player';
 import type { PPTElement } from '@openmaic/dsl';
 
 const board = vi.hoisted(() => ({
   elements: [] as PPTElement[],
   open: false,
+  playback: null as { whiteboard: Whiteboard } | null,
 }));
 vi.mock('@/lib/api/stage-api', () => ({
   createStageAPI: () => ({
@@ -24,6 +25,9 @@ vi.mock('@/lib/api/stage-api', () => ({
 }));
 vi.mock('@/lib/store/canvas', () => ({
   useCanvasStore: {
+    setState: (patch: { playbackWhiteboard: typeof board.playback }) => {
+      board.playback = patch.playbackWhiteboard;
+    },
     getState: () => ({
       whiteboardOpen: board.open,
       setWhiteboardOpen: (open: boolean) => {
@@ -96,10 +100,31 @@ function setup(shapeAction: Action) {
 }
 
 describe('stored action failure recovery', () => {
+  it('starts replay from a blank authored board and keeps previous classroom drawings intact', async () => {
+    board.elements = [{ id: 'saved-diagram', type: 'shape' } as PPTElement];
+    const store = {
+      getState: () => ({ stage: { id: 'stage' }, currentSceneId: 'scene' }),
+    } as StageStore;
+    const actionEngine = new ActionEngine(store, null, null, {
+      stageId: 'stage',
+      sceneId: 'scene',
+    });
+    await actionEngine.execute({ id: 'open', type: 'wb_open' }, { silent: true });
+    expect(board.playback?.whiteboard.elements).toEqual([]);
+    await actionEngine.execute(followingText, { silent: true });
+    expect(board.playback?.whiteboard.elements).toHaveLength(1);
+    expect(board.elements.map(({ id }) => id)).toEqual(['saved-diagram']);
+    actionEngine.resetPlaybackVisualState();
+    expect(board.playback).toBeNull();
+    await actionEngine.execute(followingText, { silent: true });
+    expect(board.playback?.whiteboard.elements).toHaveLength(1);
+  });
+
   beforeEach(() => {
     vi.useFakeTimers();
     board.elements = [];
     board.open = false;
+    board.playback = null;
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
   });

@@ -88,6 +88,7 @@ function service(overrides: Partial<WhiteboardRuntimeService> = {}): WhiteboardR
       };
     }),
     reconcileOperation: vi.fn(),
+    readHistory: async () => [],
     ...overrides,
   };
 }

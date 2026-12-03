@@ -119,6 +119,7 @@ interface CanvasState {
   whiteboardOpen: boolean; // Whether whiteboard is open
   whiteboardClearing: boolean; // Whiteboard clear animation in progress
   whiteboardManualVisibilityRevision: number;
+  playbackWhiteboard: { stageId: string; sceneId: string; whiteboard: Whiteboard } | null;
   runtimeWhiteboardProjection: {
     stageId: string;
     lastSeq: number | null;
@@ -260,6 +261,7 @@ const initialState = {
   whiteboardOpen: false,
   whiteboardClearing: false,
   whiteboardManualVisibilityRevision: 0,
+  playbackWhiteboard: null,
   runtimeWhiteboardProjection: null,
   runtimeWhiteboardProjectionGeneration: 0,
 

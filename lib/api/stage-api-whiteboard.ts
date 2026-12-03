@@ -5,9 +5,9 @@
  * Handles whiteboard CRUD and whiteboard element operations.
  */
 
-import type { Whiteboard } from '@/lib/types/stage';
+import type { Stage, Whiteboard } from '@/lib/types/stage';
 import type { PPTElement } from '@openmaic/dsl';
-import type { StageStore, APIResult } from './stage-api-types';
+import type { APIResult } from './stage-api-types';
 import { generateId } from './stage-api-defaults';
 
 /**
@@ -16,7 +16,12 @@ import { generateId } from './stage-api-defaults';
  * @param store - Zustand store instance
  * @returns Whiteboard namespace API
  */
-export function createWhiteboardAPI(store: StageStore) {
+export function createWhiteboardAPI(store: {
+  getState: () => {
+    stage: Pick<Stage, 'whiteboard'> | null;
+  };
+  setState: (value: { stage: { whiteboard: Whiteboard[] } }) => void;
+}) {
   const whiteboardAPI = {
     /**
      * Create a whiteboard

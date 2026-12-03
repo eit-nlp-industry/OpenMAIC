@@ -11,6 +11,8 @@
 
 import type { StageStore } from '@/lib/api/stage-api';
 import { createStageAPI } from '@/lib/api/stage-api';
+import { createWhiteboardAPI } from '@/lib/api/stage-api-whiteboard';
+import type { Whiteboard } from '@/lib/types/stage';
 import { useCanvasStore } from '@/lib/store/canvas';
 import { useWhiteboardHistoryStore } from '@/lib/store/whiteboard-history';
 import { useMediaGenerationStore, type MediaTask } from '@/lib/store/media-generation';
@@ -180,7 +182,8 @@ export interface ActionExecutionOptions {
 
 export class ActionEngine {
   private stageStore: StageStore;
-  private stageAPI: ReturnType<typeof createStageAPI>;
+  private whiteboardAPI: ReturnType<typeof createWhiteboardAPI>;
+  private playbackBoard: Whiteboard | null = null;
   private audioPlayer: AudioPlayer | null;
   private effectTimer: ReturnType<typeof setTimeout> | null = null;
   private widgetMessageCallback: WidgetMessageCallback | null = null;
@@ -189,9 +192,30 @@ export class ActionEngine {
     stageStore: StageStore,
     audioPlayer?: AudioPlayer | null,
     widgetMessageCallback?: WidgetMessageCallback | null,
+    private readonly playbackScope?: { stageId: string; sceneId: string },
   ) {
     this.stageStore = stageStore;
-    this.stageAPI = createStageAPI(stageStore);
+    this.whiteboardAPI = playbackScope
+      ? createWhiteboardAPI({
+          getState: () => ({
+            stage: { whiteboard: this.playbackBoard ? [this.playbackBoard] : [] },
+          }),
+          setState: ({ stage }) => {
+            this.playbackBoard = stage.whiteboard.at(-1) ?? null;
+            const current = this.stageStore.getState();
+            if (
+              current.stage?.id !== playbackScope.stageId ||
+              current.currentSceneId !== playbackScope.sceneId
+            )
+              return;
+            useCanvasStore.setState({
+              playbackWhiteboard: this.playbackBoard
+                ? { ...playbackScope, whiteboard: this.playbackBoard }
+                : null,
+            });
+          },
+        })
+      : createStageAPI(stageStore).whiteboard;
     this.audioPlayer = audioPlayer ?? null;
     this.widgetMessageCallback = widgetMessageCallback ?? null;
   }
@@ -303,14 +327,35 @@ export class ActionEngine {
     useCanvasStore.getState().clearAllEffects();
   }
 
+  resetPlaybackWhiteboard(): void {
+    if (!this.playbackScope) return;
+    if (this.playbackBoard?.elements.length) {
+      useWhiteboardHistoryStore.getState().pushSnapshot(this.playbackBoard.elements);
+    }
+    this.playbackBoard = null;
+    const current = this.stageStore.getState();
+    if (
+      current.stage?.id !== this.playbackScope.stageId ||
+      current.currentSceneId !== this.playbackScope.sceneId
+    )
+      return;
+    useCanvasStore.setState({ playbackWhiteboard: null });
+    useCanvasStore.getState().setWhiteboardOpen(false);
+    useCanvasStore.getState().setWhiteboardClearing(false);
+  }
+
   resetPlaybackVisualState(): void {
     this.clearEffects();
     useCanvasStore.getState().pauseVideo();
+    if (this.playbackScope) {
+      this.resetPlaybackWhiteboard();
+      return;
+    }
     useCanvasStore.getState().setWhiteboardOpen(false);
     useCanvasStore.getState().setWhiteboardClearing(false);
-    const wb = this.stageAPI.whiteboard.get();
+    const wb = this.whiteboardAPI.get();
     if (wb.success && wb.data) {
-      this.stageAPI.whiteboard.update({ elements: [] }, wb.data.id);
+      this.whiteboardAPI.update({ elements: [] }, wb.data.id);
     }
   }
 
@@ -458,7 +503,7 @@ export class ActionEngine {
 
   private async executeWbOpen(options: ActionExecutionOptions = {}): Promise<void> {
     // Ensure a whiteboard exists
-    this.stageAPI.whiteboard.get();
+    this.whiteboardAPI.get();
     useCanvasStore.getState().setWhiteboardOpen(true);
     if (options.silent) return;
     // Wait for open animation to complete (slow spring: stiffness 120, damping 18, mass 1.2)
@@ -484,7 +529,7 @@ export class ActionEngine {
       );
     }
 
-    const wb = this.stageAPI.whiteboard.get();
+    const wb = this.whiteboardAPI.get();
     if (!wb.success || !wb.data) return;
 
     const fontSize = action.fontSize ?? 18;
@@ -493,7 +538,7 @@ export class ActionEngine {
       htmlContent = `<p style="${align}font-size: ${fontSize}px;">${htmlContent}</p>`;
     }
 
-    this.stageAPI.whiteboard.addElement(
+    this.whiteboardAPI.addElement(
       {
         id: action.elementId || '',
         type: 'text',
@@ -520,10 +565,10 @@ export class ActionEngine {
     action: WbDrawShapeAction,
     options: ActionExecutionOptions = {},
   ): Promise<void> {
-    const wb = this.stageAPI.whiteboard.get();
+    const wb = this.whiteboardAPI.get();
     if (!wb.success || !wb.data) return;
 
-    this.stageAPI.whiteboard.addElement(
+    this.whiteboardAPI.addElement(
       {
         id: action.elementId || '',
         type: 'shape',
@@ -551,10 +596,10 @@ export class ActionEngine {
     action: WbDrawChartAction,
     options: ActionExecutionOptions = {},
   ): Promise<void> {
-    const wb = this.stageAPI.whiteboard.get();
+    const wb = this.whiteboardAPI.get();
     if (!wb.success || !wb.data) return;
 
-    this.stageAPI.whiteboard.addElement(
+    this.whiteboardAPI.addElement(
       {
         id: action.elementId || '',
         type: 'chart',
@@ -578,10 +623,10 @@ export class ActionEngine {
     action: WbDrawImageAction,
     options: ActionExecutionOptions = {},
   ): Promise<void> {
-    const board = this.stageAPI.whiteboard.get();
+    const board = this.whiteboardAPI.get();
     if (!action.src || !board.success || !board.data) return;
 
-    this.stageAPI.whiteboard.addElement(
+    this.whiteboardAPI.addElement(
       {
         id: action.elementId || '',
         type: 'image',
@@ -603,7 +648,7 @@ export class ActionEngine {
     action: WbDrawLatexAction,
     options: ActionExecutionOptions = {},
   ): Promise<void> {
-    const wb = this.stageAPI.whiteboard.get();
+    const wb = this.whiteboardAPI.get();
     if (!wb.success || !wb.data) return;
 
     try {
@@ -616,7 +661,7 @@ export class ActionEngine {
         }),
       );
 
-      this.stageAPI.whiteboard.addElement(
+      this.whiteboardAPI.addElement(
         {
           id: action.elementId || '',
           type: 'latex',
@@ -645,7 +690,7 @@ export class ActionEngine {
     action: WbDrawTableAction,
     options: ActionExecutionOptions = {},
   ): Promise<void> {
-    const wb = this.stageAPI.whiteboard.get();
+    const wb = this.whiteboardAPI.get();
     if (!wb.success || !wb.data) return;
 
     const rows = action.data.length;
@@ -666,7 +711,7 @@ export class ActionEngine {
       })),
     );
 
-    this.stageAPI.whiteboard.addElement(
+    this.whiteboardAPI.addElement(
       {
         id: action.elementId || '',
         type: 'table',
@@ -704,7 +749,7 @@ export class ActionEngine {
     action: WbDrawLineAction,
     options: ActionExecutionOptions = {},
   ): Promise<void> {
-    const wb = this.stageAPI.whiteboard.get();
+    const wb = this.whiteboardAPI.get();
     if (!wb.success || !wb.data) return;
 
     // Calculate bounding box — left/top is the minimum of start/end coordinates
@@ -715,7 +760,7 @@ export class ActionEngine {
     const start: [number, number] = [action.startX - left, action.startY - top];
     const end: [number, number] = [action.endX - left, action.endY - top];
 
-    this.stageAPI.whiteboard.addElement(
+    this.whiteboardAPI.addElement(
       {
         id: action.elementId || '',
         type: 'line',
@@ -742,7 +787,7 @@ export class ActionEngine {
     action: WbDrawCodeAction,
     options: ActionExecutionOptions = {},
   ): Promise<void> {
-    const wb = this.stageAPI.whiteboard.get();
+    const wb = this.whiteboardAPI.get();
     if (!wb.success || !wb.data) return;
 
     const lines = codeToLines(action.code);
@@ -753,7 +798,7 @@ export class ActionEngine {
       });
     }
 
-    this.stageAPI.whiteboard.addElement(
+    this.whiteboardAPI.addElement(
       {
         id: action.elementId || '',
         type: 'code',
@@ -783,10 +828,10 @@ export class ActionEngine {
     action: WbEditCodeAction,
     options: ActionExecutionOptions = {},
   ): Promise<void> {
-    const wb = this.stageAPI.whiteboard.get();
+    const wb = this.whiteboardAPI.get();
     if (!wb.success || !wb.data) return;
 
-    const elementResult = this.stageAPI.whiteboard.getElement(action.elementId, wb.data.id);
+    const elementResult = this.whiteboardAPI.getElement(action.elementId, wb.data.id);
     if (!elementResult.success || !elementResult.data) return;
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -838,7 +883,7 @@ export class ActionEngine {
       }
     }
 
-    this.stageAPI.whiteboard.updateElement(
+    this.whiteboardAPI.updateElement(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       { ...element, lines } as any,
       wb.data.id,
@@ -854,22 +899,22 @@ export class ActionEngine {
     action: WbDeleteAction,
     options: ActionExecutionOptions = {},
   ): Promise<void> {
-    const wb = this.stageAPI.whiteboard.get();
+    const wb = this.whiteboardAPI.get();
     if (!wb.success || !wb.data) return;
 
-    this.stageAPI.whiteboard.deleteElement(action.elementId, wb.data.id);
+    this.whiteboardAPI.deleteElement(action.elementId, wb.data.id);
     if (!options.silent) await delay(WB_DELETE_MS);
   }
 
   private async executeWbClear(options: ActionExecutionOptions = {}): Promise<void> {
-    const wb = this.stageAPI.whiteboard.get();
+    const wb = this.whiteboardAPI.get();
     if (!wb.success || !wb.data) return;
 
     const elementCount = wb.data.elements?.length || 0;
     if (elementCount === 0) return;
 
     if (options.silent) {
-      this.stageAPI.whiteboard.update({ elements: [] }, wb.data.id);
+      this.whiteboardAPI.update({ elements: [] }, wb.data.id);
       useCanvasStore.getState().setWhiteboardClearing(false);
       return;
     }
@@ -885,11 +930,14 @@ export class ActionEngine {
     await delay(animMs);
 
     // Actually remove elements
-    this.stageAPI.whiteboard.update({ elements: [] }, wb.data.id);
+    this.whiteboardAPI.update({ elements: [] }, wb.data.id);
     useCanvasStore.getState().setWhiteboardClearing(false);
   }
 
   private async executeWbClose(options: ActionExecutionOptions = {}): Promise<void> {
+    if (this.playbackBoard?.elements.length && !options.silent) {
+      useWhiteboardHistoryStore.getState().pushSnapshot(this.playbackBoard.elements);
+    }
     useCanvasStore.getState().setWhiteboardOpen(false);
     if (options.silent) return;
     // Wait for close animation (500ms ease-out tween)

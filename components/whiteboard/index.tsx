@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Eraser, History, Minus, PencilLine, Plus, RotateCcw, X } from 'lucide-react';
-import type { PPTElement } from '@openmaic/dsl';
+import type { PPTElement, Whiteboard as WhiteboardData } from '@openmaic/dsl';
 import type { WhiteboardElementReference } from '@/lib/types/chat';
 import { ElementPickOverlay } from '@/components/canvas/slide-element-pick-overlay';
 import {
@@ -20,6 +20,8 @@ import { useWhiteboardHistoryStore } from '@/lib/store/whiteboard-history';
 import { createStageAPI } from '@/lib/api/stage-api';
 import { toast } from 'sonner';
 import { useI18n } from '@/lib/hooks/use-i18n';
+import { getWhiteboardRuntimeService } from '@/lib/whiteboard/runtime/store';
+import type { WhiteboardRuntimeHistoryPage } from '@/lib/whiteboard/runtime/fold';
 import { refreshWhiteboardRuntimeProjection } from '@/lib/whiteboard/runtime/browser-projection';
 
 interface WhiteboardProps {
@@ -30,6 +32,7 @@ interface WhiteboardProps {
    * writing. Clearing and history are authoring tools and stay on desktop.
    */
   readonly mobile?: boolean;
+  readonly live?: boolean;
   readonly elementPickActive?: boolean;
   readonly whiteboardElementReference?: WhiteboardElementReference;
   readonly onPickElement?: (element: PPTElement) => void;
@@ -47,6 +50,7 @@ export function Whiteboard({
   isOpen,
   onClose,
   mobile = false,
+  live = false,
   elementPickActive,
   whiteboardElementReference,
   onPickElement,
@@ -59,6 +63,15 @@ export function Whiteboard({
   const previousStageIdRef = useRef<string | undefined>(undefined);
   const wasOpenRef = useRef(isOpen);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [runtimeHistory, setRuntimeHistory] = useState<{
+    stageId: string;
+    pages: WhiteboardRuntimeHistoryPage[];
+  }>();
+  const [preview, setPreview] = useState<{
+    stageId: string;
+    sceneId: string | null;
+    board: WhiteboardData;
+  }>();
   const [viewModified, setViewModified] = useState(false);
   const [zoom, setZoom] = useState(1);
   const canvasRef = useRef<WhiteboardCanvasHandle>(null);
@@ -67,8 +80,37 @@ export function Whiteboard({
   const runtimeProjection = useCanvasStore.use.runtimeWhiteboardProjection();
 
   // Get element count for indicator
-  const { source, whiteboard } = getDisplayedWhiteboard(stage, runtimeProjection);
+  const sceneId = useStageStore.use.currentSceneId();
+  const playbackWhiteboard = useCanvasStore.use.playbackWhiteboard();
+  const { source, whiteboard } = getDisplayedWhiteboard(
+    stage,
+    runtimeProjection,
+    live ? null : playbackWhiteboard,
+    sceneId,
+  );
   const runtimeAuthoritative = source === 'runtime_store';
+  const runtimeSeq = runtimeProjection?.lastSeq;
+  const previewBoard =
+    isOpen && preview && preview.stageId === stage?.id && preview.sceneId === sceneId
+      ? preview.board
+      : undefined;
+  const visibleBoard = previewBoard ?? whiteboard;
+  const savedBoards = (
+    runtimeHistory?.stageId === stage?.id ? (runtimeHistory?.pages ?? []) : []
+  ).map(({ beforeClearSeq, whiteboard: board }) => ({
+    id: 'runtime-' + beforeClearSeq,
+    label: t('whiteboard.history') + ' #' + (beforeClearSeq + 1),
+    board,
+  }));
+  const savedLiveBoard =
+    runtimeProjection?.stageId === stage?.id ? runtimeProjection?.whiteboard : null;
+  if (savedLiveBoard?.elements.length) {
+    savedBoards.push({
+      id: 'runtime-current',
+      label: t('whiteboard.savedDiscussionBoard'),
+      board: savedLiveBoard,
+    });
+  }
   const selectedElementId =
     whiteboardElementReference &&
     isWhiteboardReferenceAvailable(whiteboardElementReference, stage, runtimeProjection)
@@ -93,14 +135,56 @@ export function Whiteboard({
   }, [isOpen, stage?.id]);
 
   useEffect(() => {
-    if (runtimeAuthoritative) setHistoryOpen(false);
-  }, [runtimeAuthoritative]);
+    if (!isOpen) {
+      setHistoryOpen(false);
+      setPreview(undefined);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!historyOpen || !stage?.id || runtimeSeq == null) return;
+    const stageId = stage.id;
+    let current = true;
+    void getWhiteboardRuntimeService()
+      .readHistory(stageId)
+      .then((pages) => {
+        if (current) setRuntimeHistory({ stageId, pages });
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [historyOpen, runtimeSeq, stage?.id]);
 
   const stageAPI = createStageAPI(useStageStore);
 
   const handleClear = async () => {
     if (!whiteboard || elementCount === 0 || clearingRef.current) return;
     clearingRef.current = true;
+
+    if (runtimeAuthoritative && stage && runtimeSeq != null) {
+      useCanvasStore.getState().setWhiteboardClearing(true);
+      try {
+        const { state } = await getWhiteboardRuntimeService().append({
+          stageId: stage.id,
+          expectedLastSeq: runtimeSeq,
+          payload: {
+            payloadVersion: 1,
+            operationId: 'manual-whiteboard-clear:' + crypto.randomUUID(),
+            operation: { kind: 'elements_cleared' },
+          },
+        });
+        await refreshWhiteboardRuntimeProjection(stage.id, state.lastSeq ?? undefined);
+        toast.success(t('whiteboard.clearSuccess'));
+      } catch {
+        await refreshWhiteboardRuntimeProjection(stage.id);
+        toast.error(t('whiteboard.clearError'));
+      } finally {
+        useCanvasStore.getState().setWhiteboardClearing(false);
+        clearingRef.current = false;
+      }
+      return;
+    }
 
     // Save snapshot before clearing
     if (whiteboard.elements && whiteboard.elements.length > 0) {
@@ -128,7 +212,8 @@ export function Whiteboard({
 
   const elementPickOverlay =
     (elementPickActive || selectedElementId) &&
-    !runtimeAuthoritative &&
+    source === 'stage_snapshot' &&
+    !previewBoard &&
     !isClearing &&
     whiteboard &&
     onPickElement &&
@@ -249,49 +334,60 @@ export function Whiteboard({
     <div className={cn(WHITEBOARD_SHELL_CLASS, 'h-full w-full rounded-xl shadow-sm')}>
       <WhiteboardFrame
         title={t('whiteboard.title')}
-        whiteboard={whiteboard}
+        whiteboard={visibleBoard}
         contentRef={contentRef}
         onClose={onClose}
         actions={
           <>
-            {!runtimeAuthoritative && (
-              <>
-                <motion.button
-                  type="button"
-                  onClick={handleClear}
-                  disabled={isClearing || elementCount === 0}
-                  whileTap={{ scale: 0.9 }}
-                  className="p-2 text-gray-400 dark:text-gray-500 hover:text-red-500 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors disabled:opacity-40 disabled:pointer-events-none"
-                  title={t('whiteboard.clear')}
-                >
-                  <motion.div
-                    animate={isClearing ? { rotate: [0, -15, 15, -10, 10, 0] } : { rotate: 0 }}
-                    transition={
-                      isClearing ? { duration: 0.5, ease: 'easeInOut' } : { duration: 0.2 }
-                    }
-                  >
-                    <Eraser className="w-4 h-4" />
-                  </motion.div>
-                </motion.button>
-                <div className="relative">
-                  <motion.button
-                    type="button"
-                    onClick={() => setHistoryOpen(!historyOpen)}
-                    whileTap={{ scale: 0.9 }}
-                    className="relative p-2 text-gray-400 dark:text-gray-500 hover:text-purple-500 dark:hover:text-purple-400 hover:bg-purple-50 dark:hover:bg-purple-900/20 rounded-lg transition-colors"
-                    title={t('whiteboard.history')}
-                  >
-                    <History className="w-4 h-4" />
-                    {snapshotCount > 0 && (
-                      <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-purple-500 text-white text-[10px] font-bold flex items-center justify-center">
-                        {snapshotCount}
-                      </span>
-                    )}
-                  </motion.button>
-                  <WhiteboardHistory isOpen={historyOpen} onClose={() => setHistoryOpen(false)} />
-                </div>
-              </>
+            {previewBoard && (
+              <button
+                type="button"
+                className="text-xs text-purple-600"
+                onClick={() => setPreview(undefined)}
+              >
+                {t('whiteboard.returnToCurrent')}
+              </button>
             )}
+            {source !== 'playback' && !previewBoard && (
+              <motion.button
+                type="button"
+                onClick={handleClear}
+                disabled={isClearing || elementCount === 0}
+                whileTap={{ scale: 0.9 }}
+                className="p-2 text-gray-400 dark:text-gray-500 hover:text-red-500 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors disabled:opacity-40 disabled:pointer-events-none"
+                title={t('whiteboard.clear')}
+              >
+                <motion.div
+                  animate={isClearing ? { rotate: [0, -15, 15, -10, 10, 0] } : { rotate: 0 }}
+                  transition={isClearing ? { duration: 0.5, ease: 'easeInOut' } : { duration: 0.2 }}
+                >
+                  <Eraser className="w-4 h-4" />
+                </motion.div>
+              </motion.button>
+            )}
+            <div className="relative">
+              <motion.button
+                type="button"
+                onClick={() => setHistoryOpen(!historyOpen)}
+                whileTap={{ scale: 0.9 }}
+                className="relative p-2 text-gray-400 dark:text-gray-500 hover:text-purple-500 dark:hover:text-purple-400 hover:bg-purple-50 dark:hover:bg-purple-900/20 rounded-lg transition-colors"
+                title={t('whiteboard.history')}
+              >
+                <History className="w-4 h-4" />
+                {snapshotCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-purple-500 text-white text-[10px] font-bold flex items-center justify-center">
+                    {snapshotCount}
+                  </span>
+                )}
+              </motion.button>
+              <WhiteboardHistory
+                isOpen={historyOpen}
+                onClose={() => setHistoryOpen(false)}
+                savedBoards={savedBoards}
+                canRestore={source === 'stage_snapshot' && !previewBoard}
+                onPreview={(board) => stage && setPreview({ stageId: stage.id, sceneId, board })}
+              />
+            </div>
           </>
         }
       >

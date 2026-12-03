@@ -342,8 +342,16 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
     const whiteboardOpen = useCanvasStore.use.whiteboardOpen();
     const runtimeProjection = useCanvasStore.use.runtimeWhiteboardProjection();
     const whiteboardClearing = useCanvasStore.use.whiteboardClearing();
+    const playbackWhiteboard = useCanvasStore.use.playbackWhiteboard();
+    const hasLiveWhiteboard =
+      engineMode === 'live' || chatSessionType === 'qa' || chatSessionType === 'discussion';
     const { whiteboard: displayedWhiteboard, source: displayedWhiteboardSource } =
-      getDisplayedWhiteboard(stage, runtimeProjection);
+      getDisplayedWhiteboard(
+        stage,
+        runtimeProjection,
+        hasLiveWhiteboard ? null : playbackWhiteboard,
+        currentSceneId,
+      );
     const setWhiteboardOpenManually = useCanvasStore.use.setWhiteboardOpenManually();
 
     // Selected agents from settings store (Zustand)
@@ -982,6 +990,7 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
           useStageStore,
           audioPlayerRef.current,
           widgetSendMessage,
+          { stageId: currentScene.stageId, sceneId: currentScene.id },
         );
 
         // Create new PlaybackEngine
@@ -2196,6 +2205,7 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
               }
               isSoftClosing={chatIsSoftClosing}
               softCloseDeadline={softCloseDeadline}
+              liveWhiteboard={hasLiveWhiteboard}
               whiteboardOpen={whiteboardOpen}
               sidebarCollapsed={sidebarCollapsed}
               chatCollapsed={chatAreaCollapsed}

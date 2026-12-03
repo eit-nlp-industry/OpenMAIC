@@ -7,6 +7,7 @@ import { useWhiteboardHistoryStore } from '@/lib/store/whiteboard-history';
 import { useStageStore } from '@/lib/store';
 import { useCanvasStore } from '@/lib/store/canvas';
 import { createStageAPI } from '@/lib/api/stage-api';
+import type { Whiteboard } from '@/lib/types/stage';
 import { elementFingerprint } from '@/lib/utils/element-fingerprint';
 import { toast } from 'sonner';
 import { useI18n } from '@/lib/hooks/use-i18n';
@@ -14,6 +15,9 @@ import { useI18n } from '@/lib/hooks/use-i18n';
 interface WhiteboardHistoryProps {
   readonly isOpen: boolean;
   readonly onClose: () => void;
+  readonly savedBoards: readonly { id: string; label: string; board: Whiteboard }[];
+  readonly canRestore: boolean;
+  readonly onPreview: (board: Whiteboard) => void;
 }
 
 /**
@@ -21,7 +25,13 @@ interface WhiteboardHistoryProps {
  * Shows a list of saved whiteboard snapshots with timestamps and element counts.
  * Clicking "Restore" replaces the current whiteboard content with the snapshot.
  */
-export function WhiteboardHistory({ isOpen, onClose }: WhiteboardHistoryProps) {
+export function WhiteboardHistory({
+  isOpen,
+  onClose,
+  savedBoards,
+  canRestore,
+  onPreview,
+}: WhiteboardHistoryProps) {
   const { t } = useI18n();
   const snapshots = useWhiteboardHistoryStore((s) => s.snapshots);
   const isClearing = useCanvasStore.use.whiteboardClearing();
@@ -53,6 +63,16 @@ export function WhiteboardHistory({ isOpen, onClose }: WhiteboardHistoryProps) {
 
     const snapshot = useWhiteboardHistoryStore.getState().getSnapshot(index);
     if (!snapshot) return;
+    if (!canRestore) {
+      onPreview({
+        id: 'history-preview',
+        viewportSize: 1000,
+        viewportRatio: 9 / 16,
+        elements: snapshot.elements,
+      });
+      onClose();
+      return;
+    }
 
     const stageStore = useStageStore;
     const stageAPI = createStageAPI(stageStore);
@@ -123,7 +143,27 @@ export function WhiteboardHistory({ isOpen, onClose }: WhiteboardHistoryProps) {
 
           {/* Snapshot list */}
           <div className="flex-1 overflow-y-auto">
-            {snapshots.length === 0 ? (
+            {savedBoards.map(({ id, label, board }) => (
+              <div key={id} className="flex items-center justify-between gap-2 px-4 py-2.5">
+                <div className="min-w-0">
+                  <p className="truncate text-sm text-gray-700 dark:text-gray-200">{label}</p>
+                  <p className="text-xs text-gray-400">
+                    {t('whiteboard.elementCount', { count: board.elements.length })}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="shrink-0 rounded px-2 py-1 text-xs text-purple-600 hover:bg-purple-50"
+                  onClick={() => {
+                    onPreview(board);
+                    onClose();
+                  }}
+                >
+                  {t('whiteboard.previewHistory')}
+                </button>
+              </div>
+            ))}
+            {snapshots.length === 0 && savedBoards.length === 0 ? (
               <div className="px-4 py-8 text-center text-sm text-gray-400 dark:text-gray-500">
                 {t('whiteboard.noHistory')}
               </div>
@@ -152,7 +192,7 @@ export function WhiteboardHistory({ isOpen, onClose }: WhiteboardHistoryProps) {
                         className="ml-2 px-2 py-1 text-xs text-purple-600 dark:text-purple-400 hover:bg-purple-50 dark:hover:bg-purple-900/20 rounded-md opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
                       >
                         <RotateCcw className="w-3 h-3" />
-                        {t('whiteboard.restore')}
+                        {t(canRestore ? 'whiteboard.restore' : 'whiteboard.previewHistory')}
                       </button>
                     </div>
                   );

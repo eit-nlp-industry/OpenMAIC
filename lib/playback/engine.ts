@@ -561,6 +561,9 @@ export class PlaybackEngine {
     // Check for scene boundary (fire scene change callback at start of each new scene)
     if (this.actionIndex === 0 && this.sceneIndex < this.scenes.length) {
       const scene = this.scenes[this.sceneIndex];
+      if (scene.actions?.some(isWhiteboardPlaybackAction)) {
+        this.actionEngine.resetPlaybackWhiteboard?.();
+      }
       this.actionEngine.clearEffects();
       this.callbacks.onSceneChange?.(scene.id);
       this.callbacks.onSpeakerChange?.('teacher');

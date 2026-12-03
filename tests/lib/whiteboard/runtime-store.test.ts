@@ -416,6 +416,14 @@ describe('whiteboard RuntimeStore service', () => {
       state: { lastSeq: 1, whiteboard: { elements: [] } },
     });
 
+    const history = await runtime.readHistory('stage-1');
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({
+      beforeClearSeq: 0,
+      whiteboard: { elements: [elementPayload().operation.element] },
+    });
+    await expect(service(backing, 'other-learner').readHistory('stage-1')).resolves.toEqual([]);
+
     await expect(
       runtime.append({ stageId: 'stage-1', expectedLastSeq: 99, payload: committedClear }),
     ).resolves.toMatchObject({ committedSeq: 1, replayed: true });

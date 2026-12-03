@@ -10,6 +10,8 @@ import {
   EMPTY_WHITEBOARD_RUNTIME_STATE,
   applyWhiteboardRuntimeOperation,
   foldWhiteboardRuntimeRecords,
+  foldWhiteboardRuntimeRecordsWithHistory,
+  type WhiteboardRuntimeHistoryPage,
   publicWhiteboardRuntimeState,
 } from './fold';
 import {
@@ -57,6 +59,7 @@ export interface WhiteboardRuntimeServiceDeps {
 
 export interface WhiteboardRuntimeService {
   read(stageId: string): Promise<FoldedWhiteboardRuntimeState>;
+  readHistory(stageId: string): Promise<WhiteboardRuntimeHistoryPage[]>;
   append(input: AppendWhiteboardRecordInput): Promise<AppendWhiteboardRecordResult>;
   /** Internal read-only recovery seam; never appends or retries a mutation. */
   reconcileOperation(
@@ -231,6 +234,21 @@ export function createWhiteboardRuntimeService(
     });
   };
 
+  const readHistory: WhiteboardRuntimeService['readHistory'] = async (stageId) => {
+    assertStageId(stageId);
+    const learnerKey = await deps.resolveLearnerKey();
+    assertLearnerKey(learnerKey);
+    return lock(async () => {
+      const session = await selectSession(deps.store, stageId, learnerKey, scope);
+      if (!session) return [];
+      const { pages } = await foldWhiteboardRuntimeRecordsWithHistory(
+        session.id,
+        await deps.store.listRecords(session.id),
+      );
+      return pages.slice(-20);
+    });
+  };
+
   const append = async (
     input: AppendWhiteboardRecordInput,
   ): Promise<AppendWhiteboardRecordResult> => {
@@ -347,7 +365,7 @@ export function createWhiteboardRuntimeService(
     });
   };
 
-  return Object.freeze({ read, append, reconcileOperation });
+  return Object.freeze({ read, readHistory, append, reconcileOperation });
 }
 
 let defaultService: WhiteboardRuntimeService | undefined;

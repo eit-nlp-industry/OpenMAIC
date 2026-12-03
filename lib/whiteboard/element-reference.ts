@@ -6,7 +6,12 @@ import type { WhiteboardElementReference } from '@/lib/types/chat';
 export function getDisplayedWhiteboard(
   stage: Stage | null,
   projection: { stageId: string; lastSeq: number | null; whiteboard: Whiteboard | null } | null,
+  playback?: { stageId: string; sceneId: string; whiteboard: Whiteboard } | null,
+  sceneId?: string | null,
 ) {
+  if (playback && playback.stageId === stage?.id && playback.sceneId === sceneId) {
+    return { source: 'playback' as const, whiteboard: playback.whiteboard };
+  }
   const runtimeAuthoritative =
     projection != null && projection.stageId === stage?.id && projection.lastSeq !== null;
   return {
