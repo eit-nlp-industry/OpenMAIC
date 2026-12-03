@@ -127,9 +127,10 @@ export function CanvasArea({
     },
     [mobile, whiteboardOpen, currentScene?.type, revealMobileControls],
   );
-  const showControls = mode === 'playback' && !whiteboardOpen;
+  const showControls = mode === 'playback' && (!mobile || !whiteboardOpen);
   const showPlayHint =
     showControls &&
+    !whiteboardOpen &&
     engineState !== 'playing' &&
     currentScene?.type === 'slide' &&
     !isLiveSession &&
@@ -160,22 +161,6 @@ export function CanvasArea({
     [showControls, isLiveSession, onPlayPause, currentScene?.type, mobile, toggleMobileControls],
   );
 
-  const whiteboardLayer = (
-    <div className={cn('absolute inset-0 pointer-events-none', mobile ? 'z-[120]' : 'z-[110]')}>
-      <SceneProvider>
-        <Whiteboard
-          isOpen={whiteboardOpen}
-          onClose={onWhiteboardClose}
-          mobile={mobile}
-          elementPickActive={elementPickActive && whiteboardOpen}
-          whiteboardElementReference={whiteboardElementReference}
-          onPickElement={onPickWhiteboardElement}
-          onCancelElementPick={onCancelElementPick}
-        />
-      </SceneProvider>
-    </div>
-  );
-
   return (
     <div
       data-mobile-canvas={mobile || undefined}
@@ -200,249 +185,273 @@ export function CanvasArea({
       {/* Slide area — takes remaining space */}
       <div
         className={cn(
-          'flex-1 min-h-0 relative overflow-hidden flex items-center justify-center p-2 transition-colors duration-500',
+          'flex-1 min-h-0 relative overflow-hidden flex gap-2 p-2 transition-colors duration-500',
+          mobile && 'flex-col',
           currentScene?.type === 'interactive'
             ? 'bg-blue-50/30 dark:bg-blue-900/10'
             : 'bg-gray-50/30 dark:bg-gray-900/30',
         )}
       >
-        <StageViewport
-          workbench={inWorkbenchPanel}
-          fillContainer={
-            (mobile && currentScene?.type === 'quiz') ||
-            currentScene?.type === 'interactive' ||
-            (currentScene?.content.type === 'pbl' && !!currentScene.content.projectV3)
-          }
-          className={cn(
-            // Only its colours ease, between scene types. Its size must not: a box
-            // measured on mount would otherwise visibly shrink to 16:9 every time.
-            'bg-white dark:bg-gray-800 shadow-2xl rounded-lg overflow-hidden relative transition-[background-color,box-shadow] duration-700',
-            mobile && 'rounded-none shadow-none',
-            showControls && !isLiveSession && currentScene?.type === 'slide' && 'cursor-pointer',
-            currentScene?.type === 'interactive'
-              ? 'shadow-blue-200/50 dark:shadow-blue-900/50 ring-1 ring-blue-900/5 dark:ring-blue-500/10'
-              : 'shadow-gray-200/50 dark:shadow-gray-800/50 ring-1 ring-gray-950/5 dark:ring-white/5',
-          )}
-          onClick={handleSlideClick}
+        <div
+          data-testid="classroom-slide-panel"
+          className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center"
         >
-          {!mobile && whiteboardLayer}
-
-          {/* Scene Content */}
-          {currentScene && !whiteboardOpen && (
-            <div className="absolute inset-0">
-              <SceneProvider>
-                <SceneRenderer scene={currentScene} mode={mode} />
-              </SceneProvider>
-            </div>
-          )}
-
-          {elementPickActive &&
-            !whiteboardOpen &&
-            onPickElement &&
-            onCancelElementPick &&
-            currentScene?.type === 'slide' &&
-            currentScene.content.type === 'slide' && (
-              <SlideElementPickOverlay
-                scene={currentScene}
-                onPick={onPickElement}
-                onCancel={onCancelElementPick}
-              />
+          <StageViewport
+            workbench={inWorkbenchPanel}
+            fillContainer={
+              (mobile && currentScene?.type === 'quiz') ||
+              currentScene?.type === 'interactive' ||
+              (currentScene?.content.type === 'pbl' && !!currentScene.content.projectV3)
+            }
+            className={cn(
+              // Only its colours ease, between scene types. Its size must not: a box
+              // measured on mount would otherwise visibly shrink to 16:9 every time.
+              'bg-white dark:bg-gray-800 shadow-2xl rounded-lg overflow-hidden relative transition-[background-color,box-shadow] duration-700',
+              mobile && 'rounded-none shadow-none',
+              showControls && !isLiveSession && currentScene?.type === 'slide' && 'cursor-pointer',
+              currentScene?.type === 'interactive'
+                ? 'shadow-blue-200/50 dark:shadow-blue-900/50 ring-1 ring-blue-900/5 dark:ring-blue-500/10'
+                : 'shadow-gray-200/50 dark:shadow-gray-800/50 ring-1 ring-gray-950/5 dark:ring-white/5',
+            )}
+            onClick={handleSlideClick}
+          >
+            {/* Scene Content */}
+            {currentScene && (
+              <div className="absolute inset-0">
+                <SceneProvider>
+                  <SceneRenderer scene={currentScene} mode={mode} />
+                </SceneProvider>
+              </div>
             )}
 
-          {/* Pending Scene Loading Overlay */}
-          <AnimatePresence>
-            {isPendingScene && !currentScene && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.4, ease: 'easeOut' }}
-                className="absolute inset-0 z-[105] flex flex-col items-center justify-center bg-white dark:bg-gray-800"
-              >
-                {isGenerationFailed || isGenerationInterrupted ? (
-                  <div className="flex flex-col items-center gap-3">
-                    <div className="w-12 h-12 rounded-full bg-red-50 dark:bg-red-900/20 flex items-center justify-center">
-                      <svg
-                        className="w-6 h-6 text-red-400 dark:text-red-500"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                        strokeWidth={1.5}
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z"
-                        />
-                      </svg>
-                    </div>
-                    <span className="max-w-md px-4 text-center text-sm text-red-500 dark:text-red-400 font-medium">
-                      {isGenerationInterrupted
-                        ? t('stage.generationInterrupted')
-                        : (generationFailureMessage ?? t('stage.generationFailed'))}
-                    </span>
-                    {onRetryGeneration && !isGenerationInterrupted && (
-                      <button
-                        onClick={onRetryGeneration}
-                        className="mt-1 px-4 py-1.5 text-xs font-medium rounded-full bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/40 transition-colors active:scale-95"
-                      >
-                        {t('generation.retryScene')}
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <div className="flex flex-col items-center gap-4">
-                    {/* Spinner */}
-                    <div className="relative w-12 h-12">
-                      <div className="absolute inset-0 rounded-full border-2 border-gray-100 dark:border-gray-700" />
-                      <div className="absolute inset-0 rounded-full border-2 border-transparent border-t-purple-500 dark:border-t-purple-400 animate-spin" />
-                    </div>
-                    {/* Text */}
-                    <motion.span
-                      initial={{ opacity: 0, y: 4 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: 0.2, duration: 0.3 }}
-                      className="text-sm text-gray-400 dark:text-gray-500 font-medium"
-                    >
-                      {t('stage.generatingNextPage')}
-                    </motion.span>
-                  </div>
-                )}
-              </motion.div>
-            )}
-          </AnimatePresence>
+            {elementPickActive &&
+              !whiteboardOpen &&
+              onPickElement &&
+              onCancelElementPick &&
+              currentScene?.type === 'slide' &&
+              currentScene.content.type === 'slide' && (
+                <SlideElementPickOverlay
+                  scene={currentScene}
+                  onPick={onPickElement}
+                  onCancel={onCancelElementPick}
+                />
+              )}
 
-          {/* Scene Number Badge */}
-          {currentScene && (
-            <div
-              data-canvas-page-number
-              className="absolute top-4 right-4 text-gray-200 dark:text-gray-700 font-black text-4xl opacity-50 pointer-events-none select-none mix-blend-multiply dark:mix-blend-screen"
-            >
-              {(currentSceneIndex + 1).toString().padStart(2, '0')}
-            </div>
-          )}
-
-          {/* Play hint — breathing button when idle or paused (slides only) */}
-          <AnimatePresence>
-            {showPlayHint && !mobile && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.3 }}
-                className="absolute inset-0 z-[102] flex items-center justify-center pointer-events-none"
-              >
+            {/* Pending Scene Loading Overlay */}
+            <AnimatePresence>
+              {isPendingScene && !currentScene && (
                 <motion.div
-                  className="opacity-50 group-hover/canvas:opacity-100 transition-opacity duration-300 pointer-events-auto cursor-pointer"
-                  exit={{ pointerEvents: 'none' }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onPlayPause();
-                  }}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.4, ease: 'easeOut' }}
+                  className="absolute inset-0 z-[105] flex flex-col items-center justify-center bg-white dark:bg-gray-800"
+                >
+                  {isGenerationFailed || isGenerationInterrupted ? (
+                    <div className="flex flex-col items-center gap-3">
+                      <div className="w-12 h-12 rounded-full bg-red-50 dark:bg-red-900/20 flex items-center justify-center">
+                        <svg
+                          className="w-6 h-6 text-red-400 dark:text-red-500"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                          strokeWidth={1.5}
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z"
+                          />
+                        </svg>
+                      </div>
+                      <span className="max-w-md px-4 text-center text-sm text-red-500 dark:text-red-400 font-medium">
+                        {isGenerationInterrupted
+                          ? t('stage.generationInterrupted')
+                          : (generationFailureMessage ?? t('stage.generationFailed'))}
+                      </span>
+                      {onRetryGeneration && !isGenerationInterrupted && (
+                        <button
+                          onClick={onRetryGeneration}
+                          className="mt-1 px-4 py-1.5 text-xs font-medium rounded-full bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-900/40 transition-colors active:scale-95"
+                        >
+                          {t('generation.retryScene')}
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center gap-4">
+                      {/* Spinner */}
+                      <div className="relative w-12 h-12">
+                        <div className="absolute inset-0 rounded-full border-2 border-gray-100 dark:border-gray-700" />
+                        <div className="absolute inset-0 rounded-full border-2 border-transparent border-t-purple-500 dark:border-t-purple-400 animate-spin" />
+                      </div>
+                      {/* Text */}
+                      <motion.span
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ delay: 0.2, duration: 0.3 }}
+                        className="text-sm text-gray-400 dark:text-gray-500 font-medium"
+                      >
+                        {t('stage.generatingNextPage')}
+                      </motion.span>
+                    </div>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Scene Number Badge */}
+            {currentScene && (
+              <div
+                data-canvas-page-number
+                className="absolute top-4 right-4 text-gray-200 dark:text-gray-700 font-black text-4xl opacity-50 pointer-events-none select-none mix-blend-multiply dark:mix-blend-screen"
+              >
+                {(currentSceneIndex + 1).toString().padStart(2, '0')}
+              </div>
+            )}
+
+            {/* Play hint — breathing button when idle or paused (slides only) */}
+            <AnimatePresence>
+              {showPlayHint && !mobile && (
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.3 }}
+                  className="absolute inset-0 z-[102] flex items-center justify-center pointer-events-none"
                 >
                   <motion.div
-                    initial={{ scale: 0.85 }}
-                    animate={{ scale: [1, 1.06] }}
-                    exit={{ scale: 1.15, opacity: 0 }}
-                    transition={{
-                      default: { duration: 0.3, ease: [0.4, 0, 0.2, 1] },
-                      scale: {
-                        repeat: Infinity,
-                        repeatType: 'mirror',
-                        duration: 1,
-                        ease: 'easeInOut',
-                      },
+                    className="opacity-50 group-hover/canvas:opacity-100 transition-opacity duration-300 pointer-events-auto cursor-pointer"
+                    exit={{ pointerEvents: 'none' }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onPlayPause();
                     }}
-                    className="w-20 h-20 rounded-full bg-white/95 dark:bg-gray-800/95 flex items-center justify-center shadow-[0_4px_30px_rgba(147,51,234,0.15),inset_0_0_0_1px_rgba(233,213,255,0.5)] dark:shadow-[0_4px_30px_rgba(147,51,234,0.3),inset_0_0_0_1px_rgba(126,34,206,0.3)]"
-                    style={{ willChange: 'transform' }}
                   >
-                    <Play className="w-7 h-7 text-purple-600 dark:text-purple-400 fill-purple-600/90 dark:fill-purple-400/90 ml-0.5" />
+                    <motion.div
+                      initial={{ scale: 0.85 }}
+                      animate={{ scale: [1, 1.06] }}
+                      exit={{ scale: 1.15, opacity: 0 }}
+                      transition={{
+                        default: { duration: 0.3, ease: [0.4, 0, 0.2, 1] },
+                        scale: {
+                          repeat: Infinity,
+                          repeatType: 'mirror',
+                          duration: 1,
+                          ease: 'easeInOut',
+                        },
+                      }}
+                      className="w-20 h-20 rounded-full bg-white/95 dark:bg-gray-800/95 flex items-center justify-center shadow-[0_4px_30px_rgba(147,51,234,0.15),inset_0_0_0_1px_rgba(233,213,255,0.5)] dark:shadow-[0_4px_30px_rgba(147,51,234,0.3),inset_0_0_0_1px_rgba(126,34,206,0.3)]"
+                      style={{ willChange: 'transform' }}
+                    >
+                      <Play className="w-7 h-7 text-purple-600 dark:text-purple-400 fill-purple-600/90 dark:fill-purple-400/90 ml-0.5" />
+                    </motion.div>
                   </motion.div>
                 </motion.div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </StageViewport>
-        {mobile && whiteboardLayer}
-        {mobile && (
-          <>
-            <div
-              className="mobile-canvas-chrome"
-              data-visible={mobileControls}
-              inert={!mobileControls}
-            >
-              <div className="mobile-canvas-header">
-                <button type="button" onClick={onMobileBack} aria-label={t('common.back')}>
-                  <ArrowLeft size={20} />
-                </button>
-                <span>{mobileCourseName}</span>
-              </div>
-              <div className="mobile-canvas-footer">
-                <button
-                  type="button"
-                  aria-label={t('mobileClassroom.captions')}
-                  aria-pressed={captions}
-                  onClick={() => setCaptions((value) => !value)}
-                >
-                  <ClosedCaption size={22} />
-                </button>
-                <button
-                  type="button"
-                  aria-label={t(isPresenting ? 'stage.exitFullscreen' : 'stage.fullscreen')}
-                  aria-pressed={isPresenting}
-                  onClick={onTogglePresentation}
-                >
-                  <svg
-                    width="22"
-                    height="22"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
+              )}
+            </AnimatePresence>
+          </StageViewport>
+          {mobile && (
+            <>
+              <div
+                className="mobile-canvas-chrome"
+                data-visible={mobileControls}
+                inert={!mobileControls}
+              >
+                <div className="mobile-canvas-header">
+                  <button type="button" onClick={onMobileBack} aria-label={t('common.back')}>
+                    <ArrowLeft size={20} />
+                  </button>
+                  <span>{mobileCourseName}</span>
+                </div>
+                <div className="mobile-canvas-footer">
+                  <button
+                    type="button"
+                    aria-label={t('mobileClassroom.captions')}
+                    aria-pressed={captions}
+                    onClick={() => setCaptions((value) => !value)}
                   >
-                    <rect x="3" y="2" width="12" height="20" rx="2.5" />
-                    <path d="M19 8h1a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1" />
-                  </svg>
-                </button>
+                    <ClosedCaption size={22} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t(isPresenting ? 'stage.exitFullscreen' : 'stage.fullscreen')}
+                    aria-pressed={isPresenting}
+                    onClick={onTogglePresentation}
+                  >
+                    <svg
+                      width="22"
+                      height="22"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <rect x="3" y="2" width="12" height="20" rx="2.5" />
+                      <path d="M19 8h1a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1" />
+                    </svg>
+                  </button>
+                </div>
+                {showControls && currentScene?.type === 'slide' && !isLiveSession && (
+                  <button
+                    type="button"
+                    className="mobile-canvas-play"
+                    aria-label={t(
+                      engineState === 'playing' ? 'mobileClassroom.pause' : 'mobileClassroom.play',
+                    )}
+                    onClick={() => {
+                      if (engineState !== 'playing') {
+                        clearTimeout(mobileHideTimer.current);
+                        setMobileControls(false);
+                      }
+                      onPlayPause();
+                    }}
+                  >
+                    {engineState === 'playing' ? <Pause size={24} /> : <Play size={24} />}
+                  </button>
+                )}
               </div>
-              {showControls && currentScene?.type === 'slide' && !isLiveSession && (
+              {currentScene?.type === 'interactive' && !mobileControls && !whiteboardOpen && (
                 <button
                   type="button"
-                  className="mobile-canvas-play"
-                  aria-label={t(
-                    engineState === 'playing' ? 'mobileClassroom.pause' : 'mobileClassroom.play',
-                  )}
-                  onClick={() => {
-                    if (engineState !== 'playing') {
-                      clearTimeout(mobileHideTimer.current);
-                      setMobileControls(false);
-                    }
-                    onPlayPause();
-                  }}
+                  className="mobile-canvas-menu absolute top-0 right-0 z-[116] grid size-11 place-items-center text-violet-600"
+                  onClick={() => revealMobileControls(true)}
+                  aria-label={t('mobileClassroom.controls')}
+                  aria-expanded={false}
                 >
-                  {engineState === 'playing' ? <Pause size={24} /> : <Play size={24} />}
+                  <Ellipsis size={20} />
                 </button>
               )}
-            </div>
-            {currentScene?.type === 'interactive' && !mobileControls && !whiteboardOpen && (
-              <button
-                type="button"
-                className="mobile-canvas-menu absolute top-0 right-0 z-[116] grid size-11 place-items-center text-violet-600"
-                onClick={() => revealMobileControls(true)}
-                aria-label={t('mobileClassroom.controls')}
-                aria-expanded={false}
-              >
-                <Ellipsis size={20} />
-              </button>
-            )}
-            {captions && mobileSpeech && !whiteboardOpen && currentScene?.type !== 'quiz' && (
-              <div className="mobile-canvas-caption">{mobileSpeech}</div>
-            )}
-          </>
-        )}
+              {captions && mobileSpeech && currentScene?.type !== 'quiz' && (
+                <div className="mobile-canvas-caption">{mobileSpeech}</div>
+              )}
+            </>
+          )}
+        </div>
+        <aside
+          data-testid="classroom-whiteboard-panel"
+          aria-label={t('whiteboard.title')}
+          hidden={!whiteboardOpen}
+          className={cn(
+            'relative min-h-0 min-w-0 shrink-0',
+            mobile ? 'h-[52%] w-full overflow-hidden rounded-lg' : 'h-full w-[44%] max-w-[640px]',
+          )}
+        >
+          <SceneProvider>
+            <Whiteboard
+              isOpen={whiteboardOpen}
+              onClose={onWhiteboardClose}
+              mobile={mobile}
+              elementPickActive={elementPickActive && whiteboardOpen}
+              whiteboardElementReference={whiteboardElementReference}
+              onPickElement={onPickWhiteboardElement}
+              onCancelElementPick={onCancelElementPick}
+            />
+          </SceneProvider>
+        </aside>
       </div>
 
       {/* ── Canvas Toolbar — in document flow, only when not merged into roundtable ── */}

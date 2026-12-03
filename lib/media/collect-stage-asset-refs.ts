@@ -105,9 +105,14 @@ export function collectStageAssetRefs(document: StageAssetDocument | null): Stag
       }
       for (let index = 0; index < (scene.actions ?? []).length; index += 1) {
         const action = scene.actions![index];
-        if (action.type !== 'speech' || !action.audioId) continue;
-        speechAudioId.add(action.audioId);
-        referenced.add(action.audioId);
+        if (action.type === 'speech' && action.audioId) {
+          speechAudioId.add(action.audioId);
+          referenced.add(action.audioId);
+        } else if (action.type === 'wb_draw_image' && action.src) {
+          imageSrc.add(action.src);
+          sceneWhiteboard.add(action.src);
+          referenced.add(action.src);
+        }
       }
     }
 

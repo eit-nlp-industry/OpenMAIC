@@ -232,7 +232,12 @@ export function poolLeasableSlideRefs(
   return values;
 }
 
-export function useResolvedSlideMedia(slide: Slide): ResolvedSlideMedia {
+const NO_PRELOADED_ASSETS: readonly string[] = [];
+
+export function useResolvedSlideMedia(
+  slide: Slide,
+  preloadRefs: readonly string[] = NO_PRELOADED_ASSETS,
+): ResolvedSlideMedia {
   const stageId = useMediaStageId();
   const capabilities = useModelCapabilities();
   const imageGenerationDisabled = isMediaGenerationDisabled(capabilities, 'image');
@@ -270,8 +275,10 @@ export function useResolvedSlideMedia(slide: Slide): ResolvedSlideMedia {
   // The signature names each task's objectUrl, which may be the pool id to lease.
   const refs = useMemo(() => {
     void signature;
-    return poolLeasableSlideRefs(slide, stageId, useMediaGenerationStore.getState().tasks);
-  }, [slide, stageId, signature]);
+    const refs = poolLeasableSlideRefs(slide, stageId, useMediaGenerationStore.getState().tasks);
+    if (stageId) refs.push(...preloadRefs.filter(isPoolLeasable));
+    return refs;
+  }, [slide, stageId, signature, preloadRefs]);
   const assetLeases = useAssetUrlLeases(refs);
   const mayGenerate = useMayGenerateForStage(stageId);
 

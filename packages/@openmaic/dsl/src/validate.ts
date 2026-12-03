@@ -57,6 +57,7 @@ const ACTION_REQUIRED_FIELDS: Record<ActionType, Readonly<Record<string, FieldKi
     height: 'number',
     data: 'object',
   },
+  wb_draw_image: { src: 'string', x: 'number', y: 'number', width: 'number', height: 'number' },
   wb_draw_latex: { latex: 'string', x: 'number', y: 'number' },
   wb_draw_table: { x: 'number', y: 'number', width: 'number', height: 'number', data: 'array' },
   wb_draw_line: { startX: 'number', startY: 'number', endX: 'number', endY: 'number' },

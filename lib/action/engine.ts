@@ -25,6 +25,7 @@ import type {
   WbDrawTextAction,
   WbDrawShapeAction,
   WbDrawChartAction,
+  WbDrawImageAction,
   WbDrawLatexAction,
   WbDrawTableAction,
   WbDeleteAction,
@@ -259,6 +260,8 @@ export class ActionEngine {
         return this.executeWbDrawShape(action, options);
       case 'wb_draw_chart':
         return this.executeWbDrawChart(action, options);
+      case 'wb_draw_image':
+        return this.executeWbDrawImage(action, options);
       case 'wb_draw_latex':
         return this.executeWbDrawLatex(action, options);
       case 'wb_draw_table':
@@ -565,6 +568,31 @@ export class ActionEngine {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
       } as any,
       wb.data.id,
+    );
+
+    if (!options.silent) await delay(WB_DRAW_MS);
+  }
+
+  private async executeWbDrawImage(
+    action: WbDrawImageAction,
+    options: ActionExecutionOptions = {},
+  ): Promise<void> {
+    const board = this.stageAPI.whiteboard.get();
+    if (!action.src || !board.success || !board.data) return;
+
+    this.stageAPI.whiteboard.addElement(
+      {
+        id: action.elementId || '',
+        type: 'image',
+        src: action.src,
+        left: action.x,
+        top: action.y,
+        width: action.width,
+        height: action.height,
+        rotate: 0,
+        fixedRatio: true,
+      },
+      board.data.id,
     );
 
     if (!options.silent) await delay(WB_DRAW_MS);

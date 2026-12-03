@@ -108,6 +108,18 @@ export interface WbDrawChartAction extends ActionBase {
   themeColors?: string[];
 }
 
+/** Place a course image on the whiteboard. */
+export interface WbDrawImageAction extends ActionBase {
+  type: 'wb_draw_image';
+  elementId?: string;
+  /** The same asset or legacy media reference a slide image can hold. */
+  src: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 /** Draw LaTeX formula on whiteboard (wait for render) */
 export interface WbDrawLatexAction extends ActionBase {
   type: 'wb_draw_latex';
@@ -241,6 +253,7 @@ export type Action =
   | WbDrawTextAction
   | WbDrawShapeAction
   | WbDrawChartAction
+  | WbDrawImageAction
   | WbDrawLatexAction
   | WbDrawTableAction
   | WbDrawLineAction
@@ -271,6 +284,7 @@ export const SYNC_ACTIONS: ActionType[] = [
   'wb_draw_text',
   'wb_draw_shape',
   'wb_draw_chart',
+  'wb_draw_image',
   'wb_draw_latex',
   'wb_draw_table',
   'wb_draw_line',
@@ -296,6 +310,7 @@ export const ACTION_TYPES = [
   'wb_draw_text',
   'wb_draw_shape',
   'wb_draw_chart',
+  'wb_draw_image',
   'wb_draw_latex',
   'wb_draw_table',
   'wb_draw_line',

@@ -94,7 +94,7 @@ test.describe('Phone canvas chrome inside the workspace', () => {
   test.skip(process.env.MOBILE_WORKSPACE_E2E !== 'true', 'Requires workspace server');
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-  test('anchors the mask to the canvas and fills the same region when the whiteboard opens', async ({
+  test('anchors the mask to the slide and stacks the whiteboard below it', async ({
     page,
   }, testInfo) => {
     const id = uniqueStageId('mobile-canvas-chrome');
@@ -145,20 +145,23 @@ test.describe('Phone canvas chrome inside the workspace', () => {
     await page.getByRole('button', { name: 'Open Whiteboard', exact: true }).click();
     const board = page.getByTestId('mobile-whiteboard');
     await expect(board).toBeVisible();
-    const boardRegion = (await canvas.boundingBox())!;
-    const boardBox = (await board.boundingBox())!;
-    expect(Math.abs(boardBox.y - boardRegion.y)).toBeLessThanOrEqual(1);
-    expect(Math.abs(boardBox.height - boardRegion.height)).toBeLessThanOrEqual(1);
+    const slide = page.getByTestId('classroom-slide-panel');
+    const assertStacked = async () => {
+      const region = (await canvas.boundingBox())!;
+      const slideBox = (await slide.boundingBox())!;
+      const boardBox = (await board.boundingBox())!;
+      expect(slideBox.height).toBeGreaterThan(0);
+      expect(boardBox.y).toBeGreaterThanOrEqual(slideBox.y + slideBox.height - 1);
+      expect(boardBox.y + boardBox.height).toBeLessThanOrEqual(region.y + region.height + 1);
+    };
+    await assertStacked();
     await expect(page.locator('.mobile-roundtable-full-speech')).not.toBeVisible();
     await page.screenshot({ path: testInfo.outputPath('whiteboard-workspace-390.png') });
     await page.setViewportSize({ width: 844, height: 390 });
-    const landscapeRegion = (await canvas.boundingBox())!;
-    const landscapeBoard = (await board.boundingBox())!;
-    expect(Math.abs(landscapeBoard.y - landscapeRegion.y)).toBeLessThanOrEqual(1);
-    expect(Math.abs(landscapeBoard.height - landscapeRegion.height)).toBeLessThanOrEqual(1);
+    await assertStacked();
     await page.screenshot({ path: testInfo.outputPath('whiteboard-workspace-844.png') });
   });
-  test('keeps the workspace whiteboard header at the top of the expanded canvas', async ({
+  test('keeps the workspace whiteboard header aligned to the start of its panel', async ({
     page,
   }) => {
     const id = uniqueStageId('mobile-board-workspace');
@@ -173,7 +176,7 @@ test.describe('Phone canvas chrome inside the workspace', () => {
     await page.getByRole('button', { name: 'Open Whiteboard', exact: true }).click();
     const board = page.getByTestId('mobile-whiteboard');
     await expect(board).toBeVisible();
-    const canvasBox = (await page.getByTestId('classroom-canvas-region').boundingBox())!;
+    const canvasBox = (await page.getByTestId('classroom-whiteboard-panel').boundingBox())!;
     const boardBox = (await board.boundingBox())!;
     expect(Math.abs(boardBox.y - canvasBox.y)).toBeLessThanOrEqual(1);
     expect(Math.abs(boardBox.height - canvasBox.height)).toBeLessThanOrEqual(1);

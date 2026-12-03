@@ -79,6 +79,12 @@ export function rewriteSceneMediaReference(
   for (const slide of slidesOfScene(scene)) {
     if (rewriteSlideMediaReference(slide, rewrite)) changed = true;
   }
+  for (const action of scene.actions ?? []) {
+    if (action.type === 'wb_draw_image' && action.src === rewrite.placeholderRef) {
+      action.src = rewrite.assetId;
+      changed = true;
+    }
+  }
   return changed;
 }
 
@@ -103,6 +109,11 @@ export function sceneMediaPlaceholders(scene: Scene): Set<string> {
       if (ref && isGeneratedMediaPlaceholder(ref)) refs.add(ref);
     }
   }
+  for (const action of scene.actions ?? []) {
+    if (action.type === 'wb_draw_image' && isGeneratedMediaPlaceholder(action.src)) {
+      refs.add(action.src);
+    }
+  }
   return refs;
 }
 
@@ -122,8 +133,13 @@ export function stageMediaPlaceholders(
 
 /** Whether a scene still holds this placeholder in any of its media slots. */
 export function sceneCarriesMediaReference(scene: Scene, placeholderRef: string): boolean {
-  return slidesOfScene(scene).some((slide) =>
-    [...slideMediaReferenceSlots(slide)].some((slot) => slot.read() === placeholderRef),
+  return (
+    (scene.actions ?? []).some(
+      (action) => action.type === 'wb_draw_image' && action.src === placeholderRef,
+    ) ||
+    slidesOfScene(scene).some((slide) =>
+      [...slideMediaReferenceSlots(slide)].some((slot) => slot.read() === placeholderRef),
+    )
   );
 }
 

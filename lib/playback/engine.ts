@@ -724,6 +724,7 @@ export class PlaybackEngine {
       case 'wb_draw_text':
       case 'wb_draw_shape':
       case 'wb_draw_chart':
+      case 'wb_draw_image':
       case 'wb_draw_latex':
       case 'wb_draw_table':
       case 'wb_draw_line':

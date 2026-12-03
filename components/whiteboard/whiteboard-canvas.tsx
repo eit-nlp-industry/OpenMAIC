@@ -13,6 +13,7 @@ import {
 } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useCanvasStore } from '@/lib/store/canvas';
+import { useStageStore } from '@/lib/store';
 import { normalizeWhiteboardViewportRatio } from '@/lib/whiteboard/viewport';
 import {
   ElementTypes,
@@ -582,7 +583,17 @@ export const WhiteboardCanvas = forwardRef<WhiteboardCanvasHandle, WhiteboardCan
       }),
       [whiteboard?.id, canvasWidth, viewportRatio, theme, rawElements],
     );
-    const resolved = useResolvedSlideMedia(boardSlide);
+    const actions = useStageStore(
+      (state) => state.scenes.find((scene) => scene.id === sceneId)?.actions,
+    );
+    // Pin the picture URLs as soon as this board opens. Revealing a new
+    // picture then doesn't restart the batch that is painting earlier ones.
+    const pictureRefs = useMemo(
+      () =>
+        (actions ?? []).flatMap((action) => (action.type === 'wb_draw_image' ? [action.src] : [])),
+      [actions],
+    );
+    const resolved = useResolvedSlideMedia(boardSlide, pictureRefs);
     const elements = resolved.slide.elements;
     const host = useMemo<WhiteboardElementHost>(
       () => ({

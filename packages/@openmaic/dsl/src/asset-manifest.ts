@@ -180,8 +180,11 @@ export function enumerateAssetManifest(
     }
     for (let index = 0; index < (scene.actions ?? []).length; index += 1) {
       const action = scene.actions![index];
-      if (action.type !== 'speech' || !action.audioId) continue;
-      record(action.audioId, 'audio', `scene:${sceneIndex}:speech:${index}`);
+      if (action.type === 'speech' && action.audioId) {
+        record(action.audioId, 'audio', `scene:${sceneIndex}:speech:${index}`);
+      } else if (action.type === 'wb_draw_image' && action.src) {
+        record(action.src, 'image', `scene:${sceneIndex}:whiteboard-action:${index}`);
+      }
     }
   }
 

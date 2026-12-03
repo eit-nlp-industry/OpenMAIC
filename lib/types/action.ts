@@ -24,6 +24,7 @@ export type {
   WbDrawTextAction,
   WbDrawShapeAction,
   WbDrawChartAction,
+  WbDrawImageAction,
   WbDrawLatexAction,
   WbDrawTableAction,
   WbDrawLineAction,

@@ -35,6 +35,7 @@ import { DEFAULT_LANGUAGE_DIRECTIVE } from './outline-generator.js';
 import { postProcessInteractiveHtml } from './interactive-post-processor.js';
 import { findInteractiveScriptSyntaxFailure } from './interactive-script-validator.js';
 import { parseActionsFromStructuredOutput } from './action-parser.js';
+import { prepareSlideWhiteboardActions } from './slide-whiteboard-actions.js';
 import { parseJsonResponse } from './json-repair.js';
 import {
   buildCourseContext,
@@ -702,7 +703,10 @@ async function generateSlideContent(
     }
   }
 
-  const generatedImageEntries = outline.mediaGenerations?.filter((mg) => mg.type === 'image') ?? [];
+  const generatedImageEntries =
+    outline.mediaGenerations?.filter(
+      (mg) => mg.type === 'image' && mg.placement !== 'whiteboard',
+    ) ?? [];
   const generatedVideoEntries = outline.mediaGenerations?.filter((mg) => mg.type === 'video') ?? [];
   const hasAssignedImages = (assignedImages?.length ?? 0) > 0;
   const generatedImageEnabled = generatedImageEntries.length > 0;
@@ -1800,13 +1804,40 @@ export async function generateSceneActions(
 
   if (outline.type === 'slide' && 'elements' in content) {
     // Format element list for AI to select from
+    const imageSources = new Map<string, string>();
+    const imageChoices: string[] = [];
+    let plannedImage: NonNullable<SceneOutline['mediaGenerations']>[number] | undefined;
+    for (const element of content.elements) {
+      if (element.type !== 'image' || !element.src) continue;
+      imageSources.set(element.id, element.src);
+      imageChoices.push(
+        `- ${element.id}: existing slide image (${element.width} x ${element.height})`,
+      );
+    }
+    for (const media of outline.mediaGenerations ?? []) {
+      if (
+        media.type !== 'image' ||
+        media.placement !== 'whiteboard' ||
+        !media.elementId.startsWith('gen_img_') ||
+        !isGeneratedMediaPlaceholder(media.elementId)
+      )
+        continue;
+      imageSources.set(media.elementId, media.elementId);
+      plannedImage ??= media;
+      imageChoices.push(
+        `- ${media.elementId}: planned board illustration (${media.aspectRatio ?? '16:9'}): ${media.prompt}`,
+      );
+    }
     const elementsText = formatElementsForPrompt(content.elements);
+    const boardImages = imageChoices.length
+      ? `\n\nApproved whiteboard image source IDs:\n${imageChoices.join('\n')}`
+      : '';
 
     const prompts = buildPrompt(PROMPT_IDS.SLIDE_ACTIONS, {
       title: outline.title,
       keyPoints: (outline.keyPoints || []).map((p, i) => `${i + 1}. ${p}`).join('\n'),
       description: outline.description,
-      elements: elementsText,
+      elements: elementsText + boardImages,
       courseContext: buildCourseContext(ctx),
       agents: agentsText,
       userProfile: userProfile || '',
@@ -1818,7 +1849,11 @@ export async function generateSceneActions(
     }
 
     const response = await aiCall(prompts.system, prompts.user);
-    const actions = parseActionsFromStructuredOutput(response, outline.type, undefined, log);
+    const actions = prepareSlideWhiteboardActions(
+      parseActionsFromStructuredOutput(response, outline.type, undefined, log),
+      imageSources,
+      plannedImage,
+    );
 
     if (actions.length > 0) {
       // Validate and fill in Action IDs

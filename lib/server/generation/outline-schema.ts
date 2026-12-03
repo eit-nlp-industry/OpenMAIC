@@ -99,6 +99,9 @@ function mediaGenerations(value: unknown): SceneOutline['mediaGenerations'] {
         elementId,
         aspectRatio: oneOf(media.aspectRatio, ['16:9', '4:3', '1:1', '9:16'] as const),
         style: text(media.style),
+        ...(type === 'image' && media.placement === 'whiteboard'
+          ? { placement: 'whiteboard' as const }
+          : {}),
       }),
     ];
   });
