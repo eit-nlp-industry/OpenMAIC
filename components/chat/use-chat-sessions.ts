@@ -177,6 +177,8 @@ export type ChatRequestTemplate = {
 export interface ChatMessageSendOptions {
   elementReference?: ElementReference;
   onResponseAccepted?: (response: Response) => void;
+  /** The agent the learner addressed with `@`. Only that agent is called. */
+  addressedAgentId?: string;
 }
 
 /**
@@ -1744,8 +1746,10 @@ export function useChatSessions(options: UseChatSessionsOptions = {}) {
 
         const userProfileState = useUserProfileStore.getState();
 
-        const agentIds =
-          useSettingsStore.getState().selectedAgentIds?.length > 0
+        const addressedAgentId = session.config.addressedAgentId;
+        const agentIds = addressedAgentId
+          ? [addressedAgentId]
+          : useSettingsStore.getState().selectedAgentIds?.length > 0
             ? useSettingsStore.getState().selectedAgentIds
             : session.config.agentIds;
 
@@ -1756,6 +1760,7 @@ export function useChatSessions(options: UseChatSessionsOptions = {}) {
             config: {
               agentIds,
               sessionType: session.type,
+              ...(addressedAgentId ? { addressedAgentId } : {}),
             },
             userProfile: {
               nickname: userProfileState.nickname || undefined,
@@ -1885,11 +1890,6 @@ export function useChatSessions(options: UseChatSessionsOptions = {}) {
       const now = Date.now();
       const userMessageId = `user-${now}`;
 
-      // Read all selected agent IDs from settings store
-      const settingsState = useSettingsStore.getState();
-      const agentIds: string[] =
-        settingsState.selectedAgentIds?.length > 0 ? settingsState.selectedAgentIds : ['default-1'];
-
       const userMessage: UIMessage<ChatMessageMetadata> = {
         id: userMessageId,
         role: 'user',
@@ -1908,13 +1908,32 @@ export function useChatSessions(options: UseChatSessionsOptions = {}) {
         ? [...existingSession.messages, userMessage]
         : [userMessage];
       const sessionType: SessionType = existingSession?.type || 'qa';
+      // A direct @ limits the turn to that one agent. A follow-up keeps the
+      // addressee already on the session. Otherwise every selected agent is eligible.
+      const settingsState = useSettingsStore.getState();
+      const addressedAgentId =
+        options.addressedAgentId ?? existingSession?.config.addressedAgentId;
+      const agentIds: string[] = addressedAgentId
+        ? [addressedAgentId]
+        : settingsState.selectedAgentIds?.length > 0
+          ? settingsState.selectedAgentIds
+          : ['default-1'];
 
       // Pure updater — no side effects
       setSessions((prev) => {
         const exists = prev.some((s) => s.id === sessionId);
         if (exists) {
           return prev.map((s) =>
-            s.id === sessionId ? resumeSoftClosingSessionForFollowUp(s, userMessage, now) : s,
+            s.id === sessionId
+              ? {
+                  ...resumeSoftClosingSessionForFollowUp(s, userMessage, now),
+                  config: {
+                    ...s.config,
+                    agentIds,
+                    ...(addressedAgentId ? { addressedAgentId } : {}),
+                  },
+                }
+              : s,
           );
         } else {
           const newSession: ChatSession = {
@@ -1926,6 +1945,7 @@ export function useChatSessions(options: UseChatSessionsOptions = {}) {
             config: {
               agentIds,
               defaultAgentId: agentIds[0],
+              ...(addressedAgentId ? { addressedAgentId } : {}),
             },
             toolCalls: [],
             pendingToolCalls: [],
@@ -1951,6 +1971,7 @@ export function useChatSessions(options: UseChatSessionsOptions = {}) {
             config: {
               agentIds,
               sessionType,
+              ...(addressedAgentId ? { addressedAgentId } : {}),
             },
             userProfile: {
               nickname: userProfileState.nickname || undefined,

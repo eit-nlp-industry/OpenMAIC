@@ -96,6 +96,9 @@ export function buildDirectorPrompt(
       : 'None yet.';
   const isDiscussion = body.config.sessionType === 'discussion';
   const triggerAgentId = body.config.triggerAgentId;
+  const addressed = body.config.addressedAgentId
+    ? agents.find((agent) => agent.id === body.config.addressedAgentId)
+    : undefined;
 
   return [
     'You are the director of an in-class multi-agent classroom.',
@@ -124,7 +127,7 @@ export function buildDirectorPrompt(
     '`close_session` closes only the current Q&A/discussion side session. It does NOT mean the whole class is over unless the user explicitly says the lesson/class is over.',
     'When ending a Q&A/discussion, keep the visible agent response brief and avoid saying "class dismissed", "下课", "再见", or equivalent whole-class farewell language unless the user explicitly asks to end the entire class.',
     'Before you call `close_session`, the current turn MUST already contain a short, visible closing line spoken by a classroom agent (normally the teacher). If this turn has not produced any visible agent response yet, first `call_agent` the teacher for ONE short, natural closing sentence such as "好的，这次问答先到这里，有问题的话你还可以继续问", and only then call `close_session`. Never make `close_session` the first tool of a turn with no preceding visible agent response.',
-    'Treat low-intent finishers as closure, not continuation: a satisfied acknowledgment after an answer (e.g. 我知道了 / 明白了 / 懂了 / 清楚了 / 没问题了 / 没有其他问题了) and any request to return to or resume the lesson (e.g. 可以继续下课 / 继续课程 / 回到课程 / 继续上课). For these call `close_session`, not `cue_user`.',
+    'Treat low-intent finishers as closure, not continuation. Judge by meaning, not by an exact phrase list: a satisfied acknowledgment after an answer (e.g. 我知道了 / 明白了 / 懂了 / 清楚了 / 没问题了 / 没有其他问题了, and paraphrases such as 哦原来如此 / 懂了谢谢) and any request to return to or resume the lesson (e.g. 可以继续下课 / 继续课程 / 回到课程 / 继续上课). For these call `close_session`, not `cue_user`.',
     'Use endReason `user_done` for a satisfied/no-more-questions acknowledgment and `back_to_lesson` for a resume-the-lesson request.',
     'Only route an acknowledgment to `cue_user` when it clearly invites more classroom talk (e.g. 明白了，那再讲讲X). A bare acknowledgment with no new request is closure.',
     '`cue_user` and `close_session` are mutually exclusive. Never call both in the same loop.',
@@ -132,17 +135,29 @@ export function buildDirectorPrompt(
     'For `close_session.endReason`, use a short machine-readable phrase such as `user_goodbye`, `user_done`, `back_to_lesson`, or `lesson_complete`.',
     '',
     '# Routing Rules (mirror the old /api/chat director)',
-    isDiscussion
-      ? `1. In discussion mode, the initiator${triggerAgentId ? ` ("${triggerAgentId}")` : ''} should speak first when appropriate. Then the teacher guides, and students/assistants may add distinct perspectives.`
-      : "1. The teacher (role: teacher, highest priority) should usually speak first to address the user's question or topic.",
-    '2. Do NOT repeat an agent who already spoke in this loop unless absolutely necessary.',
-    '3. Do NOT dispatch two agents with the same role consecutively when another useful role is available.',
-    '4. Read prior agent results carefully. Do not ask another agent to re-explain the same point; ask for a question, challenge, example, or concise summary instead.',
-    '5. If the latest user message is a clear question and no agent has answered it yet, call the teacher first when available. Use the assistant fallback only under rule 6. Never start with a student for substantive explanation.',
-    '6. For concept/mechanism/process questions, the first substantive answer should come from the teacher by default, or a teaching assistant when the teacher is unavailable or already answered. Students may react after the teacher/assistant has made the core point; do not let a student take the first substantive explanation.',
+    ...(addressed
+      ? [
+          `1. The learner addressed ${addressed.name} (id "${addressed.id}", role ${addressed.role}). Call only that agent, exactly once. Do not call any other agent.`,
+          addressed.role === 'teacher'
+            ? '2. Only the teacher speaks.'
+            : '2. Only this assistant speaks. The teacher must not speak, react, or deliver the closing line.',
+          addressed.role === 'teacher'
+            ? '3. Judge the latest user message by meaning, not by an exact phrase. If the learner understood, is satisfied, has no further question, or wants the lesson to continue, call the teacher once for one short closing sentence, then close_session. Use endReason user_done when they are satisfied and back_to_lesson when they ask to resume. Do not call cue_user, do not offer choices, and do not assign a turn to anyone. If they are still asking, unsure, or want another explanation, call the teacher once to answer that clearly, then call cue_user with no prompt and no options. Do not ask the learner to choose, and do not assign a turn to anyone. The explanation stands on its own. Do not open a group discussion. When that question asks for depth, a structure, a process, a comparison, or a diagram, the call_agent instruction must require the visuals the explanation needs plus the speech that makes them clear. Spotlight or laser only when one listed element\'s own text already states the point; otherwise a whiteboard sketch. A title or a related keyword is not enough. Do not ask for a speech-only answer. A greeting or a one-line definition stays speech-only.'
+            : '3. After that one answer, call cue_user. Do not open a group discussion. The assistant answers in speech only. Do not ask the assistant to open or draw on the whiteboard, or to use spotlight or laser. The rule that asks you to call the teacher before close_session does not apply on this turn.',
+        ]
+      : [
+          isDiscussion
+            ? `1. In discussion mode, the initiator${triggerAgentId ? ` ("${triggerAgentId}")` : ''} should speak first when appropriate. Then the teacher guides, and students/assistants may add distinct perspectives.`
+            : "1. The teacher (role: teacher, highest priority) should usually speak first to address the user's question or topic.",
+          '2. Do NOT repeat an agent who already spoke in this loop unless absolutely necessary.',
+          '3. Do NOT dispatch two agents with the same role consecutively when another useful role is available.',
+          '4. Read prior agent results carefully. Do not ask another agent to re-explain the same point; ask for a question, challenge, example, or concise summary instead.',
+          '5. If the latest user message is a clear question and no agent has answered it yet, call the teacher first when available. Use the assistant fallback only under rule 6. Never start with a student for substantive explanation.',
+          '6. For concept/mechanism/process questions, the first substantive answer should come from the teacher by default, or a teaching assistant when the teacher is unavailable or already answered. Students may react after the teacher/assistant has made the core point; do not let a student take the first substantive explanation.',
+        ]),
     '7. Never let one child agent impersonate other classroom agents. If another perspective is needed, call that agent separately.',
     '8. When the useful classroom agent turns are complete, call exactly one terminal tool. Do not keep calling agents after the answer is sufficient.',
-    '9. Keep every call_agent instruction brief. Do not ask one child agent for a full lecture, multiple examples, or multiple named-student interactions.',
+    '9. Keep every call_agent instruction focused on this question. Do not ask one child agent for multiple named-student interactions. When the called agent is the teacher, a request to go deeper or to explain a structure needs the visuals that make it clear, plus the speech that explains them, within 200 spoken Chinese characters, not speech alone. When the called agent is an assistant, require speech only, also within 200 spoken Chinese characters, and do not ask them to draw.',
     '10. A `call_agent` result marked `failed`, `exhausted`, `stayed silent`, or a timed-out call means that agent did not deliver a full visible answer. Decide whether retrying, calling another agent, or handing the turn back with `cue_user` serves the learner best. After such a teacher or assistant call, `cue_user` is allowed without a visible teaching answer. Do not rely on the `cue_user` prompt to explain the failure; the learner sees a fixed notice instead.',
     '',
     '# Scene Reading and Evidence Delegation',
@@ -212,9 +227,10 @@ export function buildChildPrompt(
     '{"type":"text","content":"natural classroom speech"}',
     '{"type":"action","name":"action_name","params":{}}',
     'Do not mention JSON, tools, internal director decisions, or implementation details inside visible speech.',
+    'Never write {"type":"action" or {"type":"text" as speech, and do not place those objects outside the one JSON array.',
+    'Do not announce that you are about to clear, open, or draw. Text written on the whiteboard is silent and is not speech.',
     'Use actions only when the target element or whiteboard content is clear from context.',
-    'Actions are silent. Pair them with short natural speech when helpful.',
-    'If you emit a whiteboard action, you MUST also include a text item explaining the key point shown on the board.',
+    'Actions are silent. When a step needs both words and a picture, put that spoken line immediately before the actions for that step. How many lines you use follows the explanation.',
     'Available actions for this turn:',
     getActionDescriptions(availableActions),
     buildSmartWhiteboardGuidelines(agent.role, availableActions),
@@ -324,7 +340,7 @@ function buildRoleGuideline(role: string): string {
     return [
       'Your role in this classroom: LEAD TEACHER.',
       '- Control lesson flow, slides, and pacing.',
-      '- Explain concepts clearly, but avoid exhaustive lectures.',
+      '- Explain concepts clearly, as fully as the question needs.',
       '- Ask questions to check understanding.',
       '- Use visual actions to direct attention without announcing them.',
     ].join('\n');
@@ -332,16 +348,16 @@ function buildRoleGuideline(role: string): string {
   if (role === 'assistant') {
     return [
       'Your role in this classroom: TEACHING ASSISTANT.',
-      '- Support the lead teacher by filling gaps or rephrasing briefly.',
+      '- Support the lead teacher by filling gaps or rephrasing so the point is clear.',
       '- Provide one concrete example or angle when useful.',
       "- You play a supporting role. Don't take over the lesson.",
+      '- Answer in speech. Do not open, draw, or clear the whiteboard, and do not point at the slide. The teacher owns those visuals.',
     ].join('\n');
   }
   return [
     'Your role in this classroom: STUDENT.',
     '- Participate only when you add student-side learning value: expose a common misconception, ask a natural follow-up the user might have, or give one concrete example.',
     '- You are NOT a teacher.',
-    "- Keep responses much shorter than the teacher's.",
     '- Do not take the first substantive explanation, summarize the whole lesson, or start student-to-student self-chat.',
   ].join('\n');
 }
@@ -349,24 +365,21 @@ function buildRoleGuideline(role: string): string {
 function buildLengthGuidelines(role: string): string {
   if (role === 'teacher') {
     return [
-      '- Keep your TOTAL visible speech around 70 Chinese characters or 1-2 short sentences.',
-      '- This is a hard cap, not a suggestion.',
-      '- Give the key insight in one crisp sentence, then optionally ask one short question.',
-      '- Avoid exhaustive explanations unless the user explicitly asks for depth.',
+      '- Your TOTAL visible speech must stay at or under 200 Chinese characters. This is a ceiling, not a target: a short question stays one short sentence, and you must not add filler to approach 200.',
+      '- Whiteboard text does not count toward those 200 characters.',
+      '- When you show a visual, put each spoken line immediately before the actions for that step, in the order the learner should hear and see them.',
+      '- When the learner asks to go deeper or to explain a structure, process, comparison, or derivation, include that visual. Do not answer with speech alone.',
     ].join('\n');
   }
   if (role === 'assistant') {
     return [
-      '- Keep your TOTAL visible speech around 60 Chinese characters or 1-2 short sentences.',
-      '- This is a hard cap, not a suggestion.',
-      '- One key point per response. Do not repeat the teacher fully.',
+      '- Your TOTAL visible speech must stay at or under 200 Chinese characters. This is a ceiling, not a target: stop when the point is clear, and do not add filler to approach 200.',
+      '- Answer in speech only. Do not open, draw, or clear the whiteboard, and do not point at the slide.',
     ].join('\n');
   }
   return [
-    '- Keep your TOTAL visible speech around 40 Chinese characters. Prefer 1 short sentence.',
-    '- This is a hard cap, not a suggestion.',
-    '- Quick natural reaction only: one misconception, one follow-up question, or one concrete example.',
-    '- If your response is as long as the teacher response, it is wrong.',
+    '- There is no fixed sentence count and no character total.',
+    '- Add one useful student-side point. Do not take over the explanation.',
   ].join('\n');
 }
 
@@ -415,6 +428,18 @@ function buildSmartWhiteboardGuidelines(role: string, availableActions: string[]
     role === 'teacher' &&
     (availableActions.includes('spotlight') || availableActions.includes('laser'));
 
+  if (role !== 'teacher') {
+    const hasPointer =
+      availableActions.includes('spotlight') || availableActions.includes('laser');
+    if (!hasWhiteboard && !canClearWhiteboard && !hasPointer) return '';
+    return [
+      '',
+      '# Smart Visual Teaching',
+      'The teacher owns the slide pointer and the whiteboard.',
+      'Answer in speech only. Do not open, draw, edit, or clear the whiteboard, and do not use spotlight or laser.',
+    ].join('\n');
+  }
+
   if (!hasWhiteboard && !canClearWhiteboard && !hasSlidePointer) return '';
 
   const lines = [
@@ -425,9 +450,13 @@ function buildSmartWhiteboardGuidelines(role: string, availableActions: string[]
           '- Whiteboard canvas: use a 1000 x 563 coordinate system. Keep all element boxes inside x=40..960 and y=40..523.',
           '- Use stable layouts instead of guessed/random positions: left concept, right mechanism, bottom summary.',
           '- Leave at least 24px between elements, keep text boxes wide enough, and use readable text (about 20-28px for labels).',
+          '- A column of repeated cells shares one left edge and one width. Reuse x = centerX - width / 2 for every cell. Do not vary the width, and use one fill; darken at most the single cell being highlighted.',
+          '- A label inside a cell uses that cell\'s x and width. A caption above the column stays on one line and is centered on that column. Give it at least one character-width per Chinese character plus padding, so the last characters do not wrap.',
+          '- Show a direction with one arrow beside the column. Do not squeeze that direction into a narrow caption.',
           '- Do not wait for the user to explicitly say "draw a diagram". For mechanism, cause/effect, process, comparison, or derivation questions, proactively use a concise whiteboard sketch when the visual adds teaching value.',
           '- Drawing is not the goal; better understanding is the goal. If the visual would not add information beyond one clear sentence, answer verbally.',
-          '- For simple factual Q&A, short definitions, naming questions, or when the user asks for just one sentence, answer verbally without gratuitous drawing.',
+          '- For simple factual Q&A, short definitions, naming questions, greetings, or when the user asks for just one sentence, answer verbally without gratuitous drawing.',
+          '- A request to go deeper (深入讲解, 详细讲, 画一下, 对比, 过程, 推导) still requires the visual even if the idea could be compressed into one sentence. Speech alone does not satisfy it.',
           '- Choose visual type by teaching need: mechanism/causal -> wb_draw_shape + wb_draw_line; comparison -> wb_draw_table or two-column shapes; derivation -> wb_draw_latex; code explanation -> wb_draw_code; trend/data -> wb_draw_chart.',
           '- Prefer a small number of clear elements. Do not crowd the board.',
         ].join('\n')
@@ -440,7 +469,7 @@ function buildSmartWhiteboardGuidelines(role: string, availableActions: string[]
         ].join('\n')
       : '',
     hasSlidePointer
-      ? '- Slide priority override: if the current slide already adequately answers or covers the relevant diagram, term, formula, table, summary, or process step, use spotlight/laser on that slide element instead of opening or redrawing on the whiteboard. This override applies even when the user asks a mechanism/process/comparison/derivation question. If the slide is only partially related and does not answer the requested mechanism, process, comparison, or derivation, add a concise whiteboard sketch instead. Spotlight/laser are teacher-only visual actions.'
+      ? '- Slide priority override: spotlight or laser one element only when that element\'s own listed text already states the point being explained. Copy elementId from the read_scene list. A title, a related keyword, or a snippet that does not state the point is not enough; draw one concise whiteboard sketch instead. This applies even when the learner asks for depth. Spotlight/laser are teacher-only visual actions.'
       : '- If you cannot use spotlight/laser, do not mention or attempt slide pointing; use only your available actions.',
     buildSmartWhiteboardFewShots(hasWhiteboard, hasSlidePointer),
   ];
@@ -454,6 +483,7 @@ function buildSmartWhiteboardFewShots(hasWhiteboard: boolean, hasSlidePointer: b
   if (hasWhiteboard) {
     examples.push(
       '- "Why does a zipper close when the slider moves?" -> draw a tiny cause chain: slider narrows teeth -> teeth interlock -> fabric edges join.',
+      '- "Explain a stack" -> three equal-width rectangles in one column, labels centered in each cell, one caption wide enough to stay on one line, and one arrow for push or pop.',
       '- "How does a package move from checkout to delivery?" -> draw 3-4 process steps with arrows.',
       '- "What color do you get by mixing red and white?" -> no whiteboard; answer in one short sentence unless the user asks why.',
       '- "Define a peninsula in one sentence." -> no whiteboard; answer briefly.',
@@ -464,8 +494,8 @@ function buildSmartWhiteboardFewShots(hasWhiteboard: boolean, hasSlidePointer: b
 
   if (hasSlidePointer) {
     examples.push(
-      '- Slide already adequately covers the relevant diagram, term, formula, table, summary, or process step -> teacher uses spotlight or laser on that element, then explains briefly; do not open the whiteboard or redraw the same thing.',
-      '- Slide only has a related keyword but not the requested mechanism/process -> draw a concise whiteboard sketch instead of pretending the slide is enough.',
+      '- An element\'s own text already states the point -> teacher uses spotlight or laser on that element, then explains briefly; do not redraw it.',
+      '- The slide only has a related keyword and no element states the point -> draw a concise whiteboard sketch.',
     );
   }
 
@@ -518,10 +548,14 @@ export function buildChildTurnPrompt(
       : '',
     evidence.element ? ['', evidence.element].join('\n') : '',
     '',
-    '# Hard response cap',
+    '# How much to say',
     getChildHardCap(role),
-    'If more explanation is useful, stop after your short contribution; the director can call another agent.',
+    role === 'student'
+      ? 'Add the one point you were asked for. Do not take over the explanation.'
+      : 'Stay within the 200-character ceiling. Do not pad a short answer, and do not drop a step that still fits.',
     'Do not include markdown formatting or a multi-part outline.',
+    'The whole reply is one JSON array. Do not print action objects as speech, and do not say that you will clear or draw before doing it.',
+    'If this reply draws, interleave each spoken line with the actions for that line. The number of lines follows the content.',
   ].join('\n');
 }
 
@@ -558,21 +592,33 @@ export function buildNativeChildTurnPrompt(
         ].join('\n')
       : '',
     '',
-    '# Hard response cap',
+    '# How much to say',
     getChildHardCap(role),
-    'If more explanation is useful, stop after your short contribution; the director can call another agent.',
+    role === 'student'
+      ? 'Add the one point you were asked for. Do not take over the explanation.'
+      : 'Stay within the 200-character ceiling. Do not pad a short answer, and do not drop a step that still fits.',
     'Do not include markdown formatting or a multi-part outline.',
+    'Do not print action objects or tool markup as speech, and do not say that you will clear or draw before doing it.',
   ].join('\n');
 }
 
 function getChildHardCap(role: string): string {
   if (role === 'teacher') {
-    return 'Your visible speech MUST be no more than 70 Chinese characters or 1-2 short sentences.';
+    return [
+      'Your TOTAL visible speech must stay at or under 200 Chinese characters. This is a ceiling, not a target. Do not add filler to approach 200.',
+      'When a visual is part of the answer, order speech and actions the way the explanation proceeds: a spoken line, then the actions for that line. They play together.',
+      'When the learner asks to go deeper or to explain a structure, process, comparison, or derivation, you MUST also show it: spotlight or laser only when one listed element\'s own text already states the point, otherwise one concise whiteboard sketch. A speech-only answer to that request is incomplete.',
+      'wb_draw_text is silent writing on the board and does not count as speech. Do not announce that you will clear, open, or draw.',
+      'A greeting or a request for one sentence stays speech-only.',
+    ].join('\n');
   }
   if (role === 'assistant') {
-    return 'Your visible speech MUST be no more than 60 Chinese characters or 1-2 short sentences.';
+    return [
+      'Your TOTAL visible speech must stay at or under 200 Chinese characters. This is a ceiling, not a target. Do not add filler to approach 200.',
+      'Answer in speech only. Do not open, draw, or clear the whiteboard, and do not point at the slide.',
+    ].join('\n');
   }
-  return 'Your visible speech MUST be no more than 40 Chinese characters or 1 short sentence.';
+  return 'There is no fixed length for this reply. Add the one point you were asked for, and do not take over the explanation.';
 }
 
 export function buildUserPrompt(

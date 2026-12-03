@@ -140,7 +140,7 @@ describe('restoreAgentSelection', () => {
     });
   });
 
-  it('falls back to the default preset trio when nothing else is valid', () => {
+  it('falls back to the teacher and assistant when nothing else is valid', () => {
     expect(
       restoreAgentSelection({
         persisted: { mode: 'preset', selectedAgentIds: [] },
@@ -149,7 +149,7 @@ describe('restoreAgentSelection', () => {
         isPresetAgent,
       }),
     ).toEqual({
-      selection: { mode: 'preset', selectedAgentIds: ['default-1', 'default-2', 'default-3'] },
+      selection: { mode: 'preset', selectedAgentIds: ['default-1', 'default-2'] },
       isUserSet: false,
     });
   });

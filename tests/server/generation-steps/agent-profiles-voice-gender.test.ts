@@ -166,7 +166,7 @@ describe('agent profiles — voice gender', () => {
       profile({ name: 'Lin', role: 'teacher', voice: token('male-qn-jingying') }),
       profile({
         name: 'Sam',
-        role: 'student',
+        role: 'assistant',
         voice: token('female-shaonv'),
         voiceDesign: { identity: 'young male student', texture: 'bright', delivery: 'quick' },
       }),
@@ -199,7 +199,7 @@ describe('agent profiles — voice gender', () => {
   it('asks for the same match when the teacher voice is already pinned', async () => {
     const agents = [
       profile({ name: 'Lin', role: 'teacher', voice: token('male-qn-jingying') }),
-      profile({ name: 'Sam', role: 'student', voice: token('female-shaonv') }),
+      profile({ name: 'Sam', role: 'assistant', voice: token('female-shaonv') }),
     ];
     await generate(agents, {
       narratorVoice: { providerId: 'minimax-tts', voiceId: 'female-yujie' },
@@ -214,7 +214,7 @@ describe('agent profiles — voice gender', () => {
       profile({ name: 'Lin', role: 'teacher', voice: token('male-qn-jingying') }),
       profile({
         name: 'Sam',
-        role: 'student',
+        role: 'assistant',
         voice: token('Chinese (Mandarin)_Gentleman'),
         voiceDesign: {
           identity: 'young female student',
@@ -254,7 +254,7 @@ describe('agent profiles — voice gender', () => {
       }),
       profile({
         name: 'Sam',
-        role: 'student',
+        role: 'assistant',
         voice: token('custom-clone'),
         voiceDesign: {
           identity: 'young male student',
@@ -280,7 +280,7 @@ describe('agent profiles — voice gender', () => {
       profile({ name: 'Lin', role: 'teacher' }),
       profile({
         name: 'Sam',
-        role: 'student',
+        role: 'assistant',
         voice: 'minimax-tts::not-a-voice',
         voiceDesign: {
           identity: '年轻女性学生',
@@ -303,7 +303,7 @@ describe('agent profiles — voice gender', () => {
     await generate(
       [
         profile({ name: 'Lin', role: 'teacher', voice: 'google-tts::Zephyr' }),
-        profile({ name: 'Sam', role: 'student', voice: 'google-tts::Puck' }),
+        profile({ name: 'Sam', role: 'assistant', voice: 'google-tts::Puck' }),
       ],
       {
         availableVoices: [

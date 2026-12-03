@@ -36,11 +36,7 @@ import type {
 import type { AudioPlayer } from '@/lib/utils/audio-player';
 import type { LegacySpeechAction } from '@/lib/types/action';
 import { ActionEngine } from '@/lib/action/engine';
-import {
-  resolvePlaybackCursor,
-  estimateSpeechDurationMs,
-  DISCUSSION_TRIGGER_DELAY_MS,
-} from '@/lib/choreography';
+import { resolvePlaybackCursor, estimateSpeechDurationMs } from '@/lib/choreography';
 import {
   canJumpWithinReconstructablePrefix,
   getSpeechVisualCueStartIndex,
@@ -684,38 +680,13 @@ export class PlaybackEngine {
 
       case 'discussion': {
         const discussionAction = action as DiscussionAction;
-        // Check if already consumed
-        if (this.consumedDiscussions.has(discussionAction.id)) {
-          this.processNext(generation);
-          return;
-        }
-        // Skip if the discussion's agent isn't in the user's selected list
-        if (
-          discussionAction.agentId &&
-          this.callbacks.isAgentSelected &&
-          !this.callbacks.isAgentSelected(discussionAction.agentId)
-        ) {
+        // A scripted discussion used to pause the lesson and pick a speaker.
+        // The classroom is the teacher, the assistant, and the learner: the
+        // learner asks by @, so these beats are consumed and playback continues.
+        if (!this.consumedDiscussions.has(discussionAction.id)) {
           this.markDiscussionConsumed(discussionAction.id);
-          this.processNext(generation);
-          return;
         }
-
-        // 3s delay before showing ProactiveCard (allows previous speech to finish naturally)
-        const trigger: TriggerEvent = {
-          id: discussionAction.id,
-          question: discussionAction.topic,
-          prompt: discussionAction.prompt,
-          agentId: discussionAction.agentId,
-        };
-
-        this.triggerDelayTimer = setTimeout(() => {
-          if (!this.isCurrentGeneration(generation)) return;
-          this.triggerDelayTimer = null;
-          if (this.mode !== 'playing') return; // Cancelled if user paused/stopped
-          this.currentTrigger = trigger;
-          this.callbacks.onProactiveShow?.(trigger);
-          // Engine pauses here — user calls confirmDiscussion() or skipDiscussion()
-        }, DISCUSSION_TRIGGER_DELAY_MS);
+        this.processNext(generation);
         break;
       }
 

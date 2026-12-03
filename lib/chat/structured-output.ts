@@ -273,6 +273,166 @@ export function looksLikeStructuredFragment(raw: string): boolean {
 }
 
 /**
+ * Some models write a spotlight or speech call as DSML instead of the required
+ * JSON array. That markup is not speech. Recover the spoken sentence and the
+ * action; if nothing usable is there, drop the markup.
+ */
+function extractDsmlClassroomCalls(raw: string): Array<
+  { type: 'text'; content: string } | { type: 'action'; action: ParsedAction }
+> | null {
+  if (!/<\s*\|\s*DSML\s*\|/i.test(raw)) return null;
+  const items: Array<{ type: 'text'; content: string } | { type: 'action'; action: ParsedAction }> =
+    [];
+  const invokes =
+    raw.match(
+      /<\s*\|\s*DSML\s*\|\s*invoke\b[^>]*>([\s\S]*?)<\s*\/\s*\|\s*DSML\s*\|\s*invoke\s*>/gi,
+    ) ?? [];
+  for (const invoke of invokes) {
+    const open = /<\s*\|\s*DSML\s*\|\s*invoke\b([^>]*)>/i.exec(invoke);
+    const invokeName = /name\s*=\s*"([^"]+)"/i.exec(open?.[1] ?? '')?.[1] ?? '';
+    const parameters = new Map<string, string>();
+    const parameterPattern =
+      /<\s*\|\s*DSML\s*\|\s*parameter\b([^>]*)>([\s\S]*?)<\s*\/\s*\|\s*DSML\s*\|\s*parameter\s*>/gi;
+    for (const parameter of invoke.matchAll(parameterPattern)) {
+      const name = /name\s*=\s*"([^"]+)"/i.exec(parameter[1])?.[1];
+      if (name) parameters.set(name, parameter[2].trim());
+    }
+    if (invokeName === 'text') {
+      const content = parameters.get('content');
+      if (content) items.push({ type: 'text', content });
+      continue;
+    }
+    const actionName = invokeName === 'action' ? parameters.get('name') : invokeName;
+    if (!actionName || actionName === 'calls') continue;
+    let params: Record<string, unknown> = {};
+    const rawParams = parameters.get('params');
+    if (rawParams) {
+      try {
+        const parsed = JSON.parse(rawParams) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          params = parsed as Record<string, unknown>;
+        }
+      } catch {
+        params = {};
+      }
+    }
+    items.push({
+      type: 'action',
+      action: {
+        actionId: `action-dsml-${items.length}`,
+        actionName,
+        params,
+      },
+    });
+  }
+  return items;
+}
+
+/**
+ * A model sometimes speaks a sentence and then prints classroom actions as
+ * loose JSON objects, not the required array. Those objects are actions, not
+ * speech. A truncated tail is dropped so it cannot appear in the subtitle.
+ * Ordinary prose that merely mentions a JSON value is left untouched.
+ */
+function splitProseAndClassroomJson(raw: string): {
+  speech: string;
+  items: Array<
+    { type: 'text'; content: string } | { type: 'action'; action: ParsedAction }
+  >;
+} | null {
+  const opener =
+    /\{\s*"type"\s*:\s*"(?:action|text)"|\[\s*\{\s*"type"\s*:\s*"(?:action|text)"/g;
+  const spans: Array<{ start: number; end: number }> = [];
+  const items: Array<
+    { type: 'text'; content: string } | { type: 'action'; action: ParsedAction }
+  > = [];
+  for (const match of raw.matchAll(opener)) {
+    if (match.index === undefined) continue;
+    if (spans.some((span) => match.index >= span.start && match.index < span.end)) continue;
+    const end = sliceJsonValue(raw, match.index);
+    if (end === -1) {
+      spans.push({ start: match.index, end: raw.length });
+      break;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw.slice(match.index, end));
+    } catch {
+      continue;
+    }
+    const values = Array.isArray(parsed) ? parsed : [parsed];
+    const parsedItems = values.map(classroomItemFromValue);
+    if (parsedItems.some((item) => item === null)) continue;
+    spans.push({ start: match.index, end });
+    for (const item of parsedItems) {
+      if (!item) continue;
+      if (item.type === 'action') item.action.actionId = `action-embedded-${items.length}`;
+      items.push(item);
+    }
+  }
+  if (spans.length === 0) return null;
+
+  let speech = '';
+  let cursor = 0;
+  for (const span of spans) {
+    speech += raw.slice(cursor, span.start);
+    cursor = span.end;
+  }
+  speech += raw.slice(cursor);
+  return { speech: speech.replace(/[ \t]+\n/g, '\n').trim(), items };
+}
+
+function sliceJsonValue(source: string, start: number): number {
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+  for (let index = start; index < source.length; index += 1) {
+    const char = source[index];
+    if (inString) {
+      if (escape) escape = false;
+      else if (char === '\\') escape = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+    if (char === '{' || char === '[') depth += 1;
+    else if (char === '}' || char === ']') {
+      depth -= 1;
+      if (depth === 0) return index + 1;
+    }
+  }
+  return -1;
+}
+
+function classroomItemFromValue(
+  value: unknown,
+): { type: 'text'; content: string } | { type: 'action'; action: ParsedAction } | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  if (record.type === 'text' && typeof record.content === 'string' && record.content.trim()) {
+    return { type: 'text', content: record.content };
+  }
+  if (record.type === 'action' && typeof record.name === 'string' && record.name.length > 0) {
+    const params =
+      record.params && typeof record.params === 'object' && !Array.isArray(record.params)
+        ? (record.params as Record<string, unknown>)
+        : {};
+    return {
+      type: 'action',
+      action: {
+        actionId: 'action-embedded',
+        actionName: record.name,
+        params,
+      },
+    };
+  }
+  return null;
+}
+
+/**
  * When the model emits a bare structured object/array instead of the required
  * top-level array, extract visible text from well-formed `{type:'text'}` items.
  * Requires a strict parse: a malformed object (one that would need repair), or
@@ -343,12 +503,32 @@ export function finalizeParser(state: ParserState): ParseResult {
     // Model never emitted the required top-level `[`. It may have produced a
     // bare structured object, a truncated JSON fragment, or genuine prose.
     const structured = extractCleanStructuredText(content);
-    if (structured.matched) {
+    const dsml = extractDsmlClassroomCalls(content);
+    if (dsml) {
+      for (const item of dsml) {
+        if (item.type === 'text') pushText(item.content);
+        else {
+          result.actions.push(item.action);
+          result.ordered.push({ type: 'action', index: result.actions.length - 1 });
+        }
+      }
+    } else if (structured.matched) {
       // Bare `{type:'text'}` (or array of them) → show content; action/unknown → suppress.
       structured.texts.forEach(pushText);
     } else if (!looksLikeStructuredFragment(content) && findArrayStart(content, true) === -1) {
-      // Genuine plain prose — display it.
-      pushText(content);
+      const embedded = splitProseAndClassroomJson(content);
+      if (!embedded) {
+        pushText(content);
+      } else {
+        if (embedded.speech) pushText(embedded.speech);
+        for (const item of embedded.items) {
+          if (item.type === 'text') pushText(item.content);
+          else {
+            result.actions.push(item.action);
+            result.ordered.push({ type: 'action', index: result.actions.length - 1 });
+          }
+        }
+      }
     } else {
       // JSON-ish fragment that did not parse cleanly → suppress (never leak raw
       // JSON). Log so this path stays observable instead of silently dropping.

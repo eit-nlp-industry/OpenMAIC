@@ -455,12 +455,21 @@ body:has([data-classroom-stage][data-mobile='true']) {
   margin-top: 5px;
 }
 .mobile-roundtable-input {
+  position: relative;
   display: flex;
   align-items: center;
   border-radius: 14px;
   background: #f6f5f9;
   margin-top: 0;
   padding-inline-start: 12px;
+}
+.mobile-roundtable-input .mention-menu button {
+  width: auto;
+  height: auto;
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 12px;
+  color: inherit;
 }
 .dark .mobile-roundtable-input {
   background: #20202a;

@@ -485,8 +485,9 @@ export class ActionEngine {
     if (!wb.success || !wb.data) return;
 
     const fontSize = action.fontSize ?? 18;
+    const align = (action as { align?: unknown }).align === 'center' ? 'text-align:center;' : '';
     if (!htmlContent.startsWith('<')) {
-      htmlContent = `<p style="font-size: ${fontSize}px;">${htmlContent}</p>`;
+      htmlContent = `<p style="${align}font-size: ${fontSize}px;">${htmlContent}</p>`;
     }
 
     this.stageAPI.whiteboard.addElement(

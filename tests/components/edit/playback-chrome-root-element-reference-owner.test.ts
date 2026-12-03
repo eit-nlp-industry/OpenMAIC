@@ -281,6 +281,7 @@ vi.mock('@/components/chat/chat-area', async () => {
         pauseActiveLiveBuffer: vi.fn(),
         stopActiveSession: vi.fn(),
         continueActiveSoftClosingSession: vi.fn(),
+        confirmSoftClosingSession: vi.fn(),
         getActiveSessionType: vi.fn(),
         pauseBuffer: vi.fn(),
         resumeBuffer: vi.fn(),
@@ -727,7 +728,7 @@ describe('PlaybackChromeRoot element-reference ownership', () => {
   });
 
   it.each(['playing', 'paused'] as const)(
-    'freezes the draft through the synchronous %s interrupt bridge and sends exactly once',
+    'keeps an unaddressed %s question beside the lecture and sends the draft once',
     async (mode) => {
       mocks.engineMode = mode;
       await renderOwner();
@@ -737,8 +738,7 @@ describe('PlaybackChromeRoot element-reference ownership', () => {
       click('pick-text');
       click('send');
 
-      expect(mocks.handleUserInterrupt).toHaveBeenCalledOnce();
-      expect(mocks.handleUserInterrupt).toHaveBeenCalledWith('Explain this');
+      expect(mocks.handleUserInterrupt).not.toHaveBeenCalled();
       expect(mocks.sendMessage).toHaveBeenCalledOnce();
       expect(mocks.sendMessage).toHaveBeenCalledWith(
         'Explain this',

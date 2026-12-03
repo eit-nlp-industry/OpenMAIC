@@ -40,6 +40,7 @@ import { useSettingsStore, PLAYBACK_SPEEDS } from '@/lib/store/settings';
 import { useModelCapabilities } from '@/lib/model-settings/use-model-settings';
 import { useASRAvailable } from '@/lib/hooks/use-asr-available';
 import { ProactiveCard } from '@/components/chat/proactive-card';
+import { MentionMenu } from '@/components/roundtable/mention-menu';
 import { PresentationSpeechOverlay } from '@/components/roundtable/presentation-speech-overlay';
 import {
   SpeechTextInput,
@@ -99,6 +100,9 @@ interface RoundtableProps {
   readonly isTopicPending?: boolean;
   readonly canSendMessage?: () => boolean;
   readonly onMessageSend?: (message: string) => void;
+  /** Written reply from the assistant while the lecture keeps playing. */
+  readonly assistantNote?: { readonly name: string; readonly text: string } | null;
+  readonly onDismissAssistantNote?: () => void;
   readonly onDiscussionStart?: (request: DiscussionAction) => void;
   readonly onDiscussionSkip?: () => void;
   readonly onStopDiscussion?: () => void;
@@ -187,6 +191,8 @@ export function Roundtable({
   softCloseDeadline,
   isTopicPending,
   onMessageSend,
+  assistantNote,
+  onDismissAssistantNote,
   canSendMessage,
   onDiscussionStart,
   onDiscussionSkip,
@@ -305,6 +311,7 @@ export function Roundtable({
     !!(speakingAgentId || thinkingState || isStreaming || sessionType);
 
   // Role-aware source text: userMessage overlay on top of playbackView
+  const subtitleText = lectureSpeech || (playbackCompleted ? '' : idleText) || '';
   const sourceText = userMessage
     ? userMessage
     : (playbackView?.sourceText ??
@@ -313,6 +320,11 @@ export function Roundtable({
         : isInLiveFlow
           ? ''
           : lectureSpeech || (playbackCompleted ? '' : idleText) || ''));
+  // A teacher Q&A pauses the lecture and takes the subtitle, the way the
+  // single speech bubble used to. Side questions stay in the discussion column.
+  const teacherTurn =
+    engineMode === 'live' || sessionType === 'qa' || sessionType === 'discussion';
+  const captionText = teacherTurn && (userMessage || currentSpeech) ? sourceText : subtitleText;
   const hasAgentFeedback = Boolean(playbackView?.sourceText || thinkingState);
   const prevHasAgentFeedbackRef = useRef(hasAgentFeedback);
 
@@ -384,6 +396,17 @@ export function Roundtable({
     }
   }, [isSendCooldown, speakingAgentId]);
 
+  // A side question never takes the stage, so nothing else would release the
+  // composer. A teacher Q&A still waits for the reply.
+  useEffect(() => {
+    if (!isSendCooldown) return;
+    const teacherTurn =
+      engineMode === 'live' || sessionType === 'qa' || sessionType === 'discussion';
+    if (teacherTurn) return;
+    setIsSendCooldown(false);
+    isSendCooldownRef.current = false;
+  }, [engineMode, isSendCooldown, sessionType]);
+
   // Safety net: clear cooldown when streaming transitions from active → ended
   // (not when isStreaming was already false — that would clear cooldown immediately)
   const prevStreamingRef = useRef(false);
@@ -431,10 +454,12 @@ export function Roundtable({
           setIsVoiceOpen(false);
           return;
         }
-        showLocalUserMessage(text);
+        if (engineMode !== 'playing') showLocalUserMessage(text);
         onMessageSend?.(text);
-        setIsSendCooldown(true);
-        isSendCooldownRef.current = true;
+        if (engineMode !== 'playing') {
+          setIsSendCooldown(true);
+          isSendCooldownRef.current = true;
+        }
         setIsVoiceOpen(false);
       },
       onError: (error) => {
@@ -446,10 +471,12 @@ export function Roundtable({
   const handleSendMessage = () => {
     if (!inputValue.trim() || isSendCooldown || canSendMessage?.() === false) return;
 
-    showLocalUserMessage(inputValue);
+    if (engineMode !== 'playing') showLocalUserMessage(inputValue);
     onMessageSend?.(inputValue);
-    setIsSendCooldown(true);
-    isSendCooldownRef.current = true;
+    if (engineMode !== 'playing') {
+      setIsSendCooldown(true);
+      isSendCooldownRef.current = true;
+    }
     setInputValue('');
     setIsInputOpen(false);
   };
@@ -457,9 +484,11 @@ export function Roundtable({
   const handleQuickReply = (label: string) => {
     if (isSendCooldownRef.current || canSendMessage?.() === false) return;
 
-    isSendCooldownRef.current = true;
-    setIsSendCooldown(true);
-    showLocalUserMessage(label);
+    if (engineMode !== 'playing') {
+      isSendCooldownRef.current = true;
+      setIsSendCooldown(true);
+      showLocalUserMessage(label);
+    }
     onMessageSend?.(label);
     setInputValue('');
     setIsInputOpen(false);
@@ -590,12 +619,23 @@ export function Roundtable({
     ? studentParticipants.find((s) => s.id === speakingAgentId)
     : null;
 
-  // Bubble loading: speakingAgentId is set (agent_start fired) but text hasn't arrived yet
-  const isBubbleLoading = !!(speakingAgentId && !currentSpeech && !userMessage);
+  // Bubble loading: the teacher Q&A is thinking, or an agent has started but
+  // text has not arrived. That wait stays on the subtitle, not in the discussion column.
+  const isBubbleLoading = !!(
+    !userMessage &&
+    !currentSpeech &&
+    (speakingAgentId || (teacherTurn && thinkingState))
+  );
   // Student agent specifically loading (for agent-style bubble)
   const isAgentLoading = !!(speakingStudent && !currentSpeech && !userMessage);
 
-  const activeRole: 'teacher' | 'user' | 'agent' | null = userMessage
+  // A side question while the lecture is stopped stays in the discussion
+  // column. It does not restyle the subtitle as the learner's turn.
+  const userOnStage =
+    Boolean(userMessage) &&
+    (engineMode === 'live' || sessionType === 'qa' || sessionType === 'discussion');
+
+  const activeRole: 'teacher' | 'user' | 'agent' | null = userOnStage
     ? 'user'
     : (playbackView?.activeRole ??
       (currentSpeech && speakingStudent
@@ -612,7 +652,7 @@ export function Roundtable({
                   ? 'teacher'
                   : null));
 
-  const bubbleRole: 'teacher' | 'user' | 'agent' | null = userMessage
+  const bubbleRole: 'teacher' | 'user' | 'agent' | null = userOnStage
     ? 'user'
     : (playbackView?.bubbleRole ??
       (currentSpeech && speakingStudent
@@ -925,8 +965,9 @@ export function Roundtable({
                 initial={{ opacity: 0, scale: 0.95, y: 15, filter: 'blur(4px)' }}
                 animate={{ opacity: 1, scale: 1, y: 0, filter: 'blur(0px)' }}
                 exit={{ opacity: 0, scale: 0.95, y: 15, filter: 'blur(4px)' }}
-                className="w-[min(480px,calc(100cqw-3rem))] pointer-events-auto"
+                className="relative w-[min(480px,calc(100cqw-3rem))] pointer-events-auto"
               >
+                <MentionMenu value={inputValue} onChange={setInputValue} />
                 <SpeechTextInput
                   value={inputValue}
                   onChange={setInputValue}
@@ -1306,6 +1347,12 @@ export function Roundtable({
       />
     );
 
+  const discussionEntry = assistantNote
+    ? { name: assistantNote.name, text: assistantNote.text }
+    : userMessage && !teacherTurn
+      ? { name: t('roundtable.you'), text: userMessage }
+      : null;
+
   if (isPresenting) return speechLayer;
 
   return (
@@ -1470,8 +1517,9 @@ export function Roundtable({
             </div>
           </div>
 
-          {/* Center: Interaction stage */}
-          <div className="flex-1 relative mx-3 mb-2">
+          {/* Center: lecture subtitles and the discussion sit side by side.
+              They used to share one bubble, because a discussion paused the lesson. */}
+          <div className="relative flex min-w-0 flex-1 gap-2 mx-3 mb-2">
             {/* End flash banner (Issue 3) */}
             <AnimatePresence>
               {endFlashVisible && (
@@ -1506,71 +1554,16 @@ export function Roundtable({
                   if (isRecording || isProcessing) cancelRecording();
                 }
               }}
-              className="relative w-full h-full rounded-[2.5rem] bg-gradient-to-b from-white/40 to-white/80 dark:from-gray-800/40 dark:to-gray-800/80 backdrop-blur-xl border border-white/50 dark:border-gray-700/50 shadow-[0_20px_60px_-15px_rgba(0,0,0,0.05),inset_0_1px_0_0_rgba(255,255,255,0.9)] dark:shadow-[0_20px_60px_-15px_rgba(0,0,0,0.3)] flex flex-col justify-center px-6 overflow-hidden group transition-all duration-700 cursor-default @container"
+              className="relative h-full min-w-0 flex-1 rounded-[2.5rem] bg-gradient-to-b from-white/40 to-white/80 dark:from-gray-800/40 dark:to-gray-800/80 backdrop-blur-xl border border-white/50 dark:border-gray-700/50 shadow-[0_20px_60px_-15px_rgba(0,0,0,0.05),inset_0_1px_0_0_rgba(255,255,255,0.9)] dark:shadow-[0_20px_60px_-15px_rgba(0,0,0,0.3)] flex flex-col justify-center px-6 overflow-hidden group transition-all duration-700 cursor-default @container"
             >
+              <div className="pointer-events-none absolute left-4 top-2 z-20 text-[10px] font-semibold tracking-wide text-gray-400 dark:text-gray-500">
+                {t('roundtable.subtitle')}
+              </div>
               {elementReferencePill && (
                 <div className="absolute left-1/2 top-2 z-30 -translate-x-1/2">{referencePill}</div>
               )}
-              {/* Text input box */}
+              {/* Audio recording status */}
               <AnimatePresence>
-                {isInputOpen && !overStage && (
-                  <motion.div
-                    key="input-stage"
-                    data-testid="roundtable-non-presentation-input-stage"
-                    initial={{
-                      opacity: 0,
-                      scale: 0.95,
-                      y: 15,
-                      filter: 'blur(4px)',
-                    }}
-                    animate={{ opacity: 1, scale: 1, y: 0, filter: 'blur(0px)' }}
-                    exit={{ opacity: 0, scale: 0.95, y: 15, filter: 'blur(4px)' }}
-                    onClick={(e) => e.stopPropagation()}
-                    className="absolute inset-x-6 bottom-4 z-20 flex items-center justify-end"
-                  >
-                    <div
-                      data-testid="roundtable-non-presentation-input-panel"
-                      className="relative w-fit max-w-[85%] sm:max-w-[65%] min-w-[200px] sm:min-w-[300px] bg-white/90 dark:bg-gray-800/90 backdrop-blur-md p-2 pr-2 rounded-2xl rounded-br-none shadow-2xl border border-purple-200 dark:border-purple-700 flex items-end gap-2 ring-1 ring-purple-100/50 dark:ring-purple-800/50"
-                    >
-                      <div className="pl-4 flex-1 py-1 min-w-0">
-                        <textarea
-                          ref={nonPresentationInputRef}
-                          value={inputValue}
-                          onChange={(e) => setInputValue(e.target.value)}
-                          onBeforeInput={() => onUserInputActivity?.('text_input')}
-                          onCompositionStart={() => onUserInputActivity?.('composition_start')}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                              e.preventDefault();
-                              handleSendMessage();
-                            }
-                          }}
-                          placeholder={t('roundtable.inputPlaceholder')}
-                          autoFocus
-                          rows={1}
-                          className="w-full resize-none overflow-y-auto bg-transparent border-none focus:ring-0 focus:outline-none outline-none shadow-none ring-0 text-gray-700 dark:text-gray-200 text-sm placeholder:text-gray-400 dark:placeholder:text-gray-500 min-h-[40px] max-h-[100px]"
-                        />
-                      </div>
-                      <button
-                        onClick={handleSendMessage}
-                        disabled={isSendCooldown}
-                        className={cn(
-                          'p-2.5 text-white rounded-xl transition shadow-md mb-0.5 shrink-0',
-                          isSendCooldown
-                            ? 'bg-gray-400 dark:bg-gray-600 cursor-not-allowed shadow-gray-200 dark:shadow-gray-900/50'
-                            : 'bg-purple-600 hover:bg-purple-700 dark:bg-purple-500 dark:hover:bg-purple-600 shadow-purple-200 dark:shadow-purple-900/50',
-                        )}
-                      >
-                        {isSendCooldown ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <Send className="w-4 h-4" />
-                        )}
-                      </button>
-                    </div>
-                  </motion.div>
-                )}
-
                 {/* Audio recording status */}
                 {isVoiceOpen && !overStage && (
                   <motion.div
@@ -1616,7 +1609,10 @@ export function Roundtable({
 
               {/* Thinking dots (Issue 5) */}
               <AnimatePresence>
-                {thinkingState?.stage === 'director' && !currentSpeech && !userMessage && (
+                {overStage &&
+                  thinkingState?.stage === 'director' &&
+                  !currentSpeech &&
+                  !userMessage && (
                   <motion.div
                     initial={{ opacity: 0, scale: 0.9 }}
                     animate={{ opacity: 1, scale: 1 }}
@@ -1840,9 +1836,12 @@ export function Roundtable({
                     key={bubbleKey}
                     initial={{ opacity: 0, y: 8 }}
                     animate={{
-                      opacity: isInputOpen || isVoiceOpen ? 0.4 : 1,
+                      opacity: (isInputOpen || isVoiceOpen) && engineMode !== 'playing' ? 0.4 : 1,
                       y: 0,
-                      filter: isInputOpen || isVoiceOpen ? 'blur(1px) grayscale(0.2)' : 'none',
+                      filter:
+                        (isInputOpen || isVoiceOpen) && engineMode !== 'playing'
+                          ? 'blur(1px) grayscale(0.2)'
+                          : 'none',
                     }}
                     exit={{ opacity: 0, y: -8, transition: { duration: 0.12 } }}
                     transition={{ duration: 0.2, ease: [0.21, 1, 0.36, 1] }}
@@ -1993,7 +1992,7 @@ export function Roundtable({
                             </div>
                           ) : (
                             <p className="whitespace-pre-wrap break-words" suppressHydrationWarning>
-                              {sourceText}
+                              {captionText}
                               {isTopicPending && (
                                 <span className="inline-block w-1.5 h-1.5 rounded-full bg-red-500 ml-1 align-middle" />
                               )}
@@ -2073,6 +2072,95 @@ export function Roundtable({
                     </div>
                   </motion.div>
                 ) : null}
+              </AnimatePresence>
+            </div>
+            <div
+              className="flex h-full min-w-0 flex-1 flex-col overflow-hidden rounded-[2rem] border border-violet-100/80 bg-white/80 dark:border-violet-900/40 dark:bg-gray-900/50"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2 px-3 pt-2">
+                <span className="text-[10px] font-semibold tracking-wide text-violet-500 dark:text-violet-300">
+                  {t('roundtable.discussionArea')}
+                </span>
+                {assistantNote && (
+                  <button
+                    type="button"
+                    aria-label={t('common.close')}
+                    className="shrink-0 rounded-full p-0.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                    onClick={onDismissAssistantNote}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+              <div className="min-h-0 flex-1 overflow-y-auto px-3 py-1.5">
+                {discussionEntry ? (
+                  <div>
+                    <p className="text-[10px] font-semibold text-gray-400 dark:text-gray-500">
+                      {discussionEntry.name}
+                    </p>
+                    <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-800 dark:text-gray-100">
+                      {discussionEntry.text}
+                    </p>
+                  </div>
+                ) : thinkingState && !teacherTurn ? (
+                  <p className="text-sm text-gray-400">{t('roundtable.thinking')}</p>
+                ) : (
+                  <p className="text-sm leading-relaxed text-gray-400 dark:text-gray-500">
+                    {t('roundtable.discussionEmpty')}
+                  </p>
+                )}
+              </div>
+              <AnimatePresence>
+                {isInputOpen && !overStage && (
+                  <motion.div
+                    key="discussion-input"
+                    data-testid="roundtable-non-presentation-input-stage"
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: 8 }}
+                    className="px-2 pb-2"
+                  >
+                    <div
+                      data-testid="roundtable-non-presentation-input-panel"
+                      className="relative flex items-end gap-2 rounded-2xl border border-violet-200 bg-white p-2 dark:border-violet-800 dark:bg-gray-900"
+                    >
+                      <MentionMenu value={inputValue} onChange={setInputValue} />
+                      <textarea
+                        ref={nonPresentationInputRef}
+                        value={inputValue}
+                        onChange={(e) => setInputValue(e.target.value)}
+                        onBeforeInput={() => onUserInputActivity?.('text_input')}
+                        onCompositionStart={() => onUserInputActivity?.('composition_start')}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                            e.preventDefault();
+                            handleSendMessage();
+                          }
+                        }}
+                        placeholder={t('roundtable.inputPlaceholder')}
+                        autoFocus
+                        rows={1}
+                        className="max-h-[72px] min-h-[36px] w-full flex-1 resize-none bg-transparent text-sm text-gray-800 outline-none placeholder:text-gray-400 dark:text-gray-100"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSendMessage}
+                        disabled={isSendCooldown}
+                        className={cn(
+                          'mb-0.5 shrink-0 rounded-xl p-2.5 text-white',
+                          isSendCooldown ? 'bg-gray-400' : 'bg-violet-600 hover:bg-violet-700',
+                        )}
+                      >
+                        {isSendCooldown ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Send className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+                  </motion.div>
+                )}
               </AnimatePresence>
             </div>
           </div>

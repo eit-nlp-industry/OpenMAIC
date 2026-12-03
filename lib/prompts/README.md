@@ -60,7 +60,7 @@ built in TypeScript, and their role-conditional content needs editing directly:
 | What | Where | Why not in markdown |
 |---|---|---|
 | Role guidelines (teacher / assistant / student blocks) | `buildRoleGuideline` in `lib/chat/pi/prompts.ts` | Branches by `agent.role` |
-| Length targets (70 / 60 / 40 Chinese characters per role) | `buildLengthGuidelines` in `lib/chat/pi/prompts.ts` | Branches by role |
+| Length targets | `buildLengthGuidelines` in `lib/chat/pi/prompts.ts` | Teacher and assistant spoken replies stay at or under 200 Chinese characters. That is a ceiling, not a quota. |
 
 ## Silent-passthrough gotcha
 

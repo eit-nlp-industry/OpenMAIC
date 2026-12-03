@@ -77,6 +77,7 @@ import { loadCursor, saveCursor, type PlaybackCursor } from '@/lib/playback/curs
 import { ActionEngine } from '@/lib/action/engine';
 import { createAudioPlayer } from '@/lib/utils/audio-player';
 import { useDiscussionTTS } from '@/lib/hooks/use-discussion-tts';
+import { resolveAddressedAgent, type AddressableAgent } from '@/lib/chat/addressed-agent';
 import { useWidgetIframeStore } from '@/lib/store/widget-iframe';
 import { MEDIA_CONTROL } from '@/lib/interactive/media-bridge';
 import type { AudioIndicatorState } from '@/components/roundtable/audio-indicator';
@@ -161,6 +162,35 @@ interface PlaybackChromeRootProps {
   /** The workspace pane draws its own header around a hosted classroom. */
   readonly hideHeader?: boolean;
   readonly onInteractivePickerChange?: (state: PlaybackInteractivePickerState | null) => void;
+}
+
+const TEACHER_PAUSE_IDLE_MS = 15_000;
+
+/** The lecture subtitle stays put unless a teacher Q&A already owns the stage. */
+function lectureOwnsStage(mode: string | undefined, sessionType: string | null): boolean {
+  if (mode === 'live') return false;
+  if (mode === 'paused' && (sessionType === 'qa' || sessionType === 'discussion')) return false;
+  return true;
+}
+
+function staffAddressBook(
+  agents: readonly AgentConfig[],
+  t: (key: string) => string,
+): AddressableAgent[] {
+  return agents
+    .filter((agent) => agent.role === 'teacher' || agent.role === 'assistant')
+    .map((agent) => {
+      const translatedName = t(`settings.agentNames.${agent.id}`);
+      const translatedRole = t(`settings.agentRoles.${agent.role}`);
+      const aliases = agent.role === 'teacher' ? ['老师', '教师', 'teacher'] : ['助教', 'assistant'];
+      return {
+        id: agent.id,
+        role: agent.role,
+        names: [translatedName, agent.name, translatedRole, ...aliases].filter(
+          (name) => name && !name.startsWith('settings.'),
+        ),
+      };
+    });
 }
 
 /**
@@ -256,6 +286,12 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
     const [lectureSpeech, setLectureSpeech] = useState<string | null>(null); // From PlaybackEngine (lecture)
     const [currentPlaybackActionIndex, setCurrentPlaybackActionIndex] = useState<number | null>(0);
     const [liveSpeech, setLiveSpeech] = useState<string | null>(null); // From buffer (discussion/QA)
+    const [assistantNote, setAssistantNote] = useState<{ name: string; text: string } | null>(
+      null,
+    );
+    useEffect(() => {
+      setAssistantNote(null);
+    }, [currentSceneId]);
     const [speechProgress, setSpeechProgress] = useState<number | null>(null); // StreamBuffer reveal progress (0–1)
     const [discussionTrigger, setDiscussionTrigger] = useState<TriggerEvent | null>(null);
 
@@ -366,6 +402,7 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
     const beginWaitRef = useRef<((sceneId: string, byHand: boolean) => void) | null>(null);
     const audioPlayerRef = useRef(createAudioPlayer());
     const chatAreaRef = useRef<ChatAreaRef>(null);
+    const pendingAddressedAgentIdRef = useRef<string | undefined>(undefined);
     const lectureSessionIdRef = useRef<string | null>(null);
     const lectureActionCounterRef = useRef(0);
     const currentPlaybackActionIndexRef = useRef<number | null>(currentPlaybackActionIndex);
@@ -383,13 +420,12 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
     const manualStopRef = useRef(false);
 
     const sendMessageWithElementReference = useCallback(
-      (text: string, snapshot?: ElementReferenceSendSnapshot) => {
-        return chatAreaRef.current?.sendMessage(
-          text,
-          snapshot
+      (text: string, snapshot?: ElementReferenceSendSnapshot, addressedAgentId?: string) => {
+        const options = {
+          ...(snapshot
             ? {
                 elementReference: snapshot.reference,
-                onResponseAccepted: (response) => {
+                onResponseAccepted: (response: Response) => {
                   const current = draftElementReferenceRef.current;
                   if (
                     !shouldClearDraftElementReference(
@@ -403,7 +439,12 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
                   setDraftElementReference(null);
                 },
               }
-            : undefined,
+            : {}),
+          ...(addressedAgentId ? { addressedAgentId } : {}),
+        };
+        return chatAreaRef.current?.sendMessage(
+          text,
+          Object.keys(options).length > 0 ? options : undefined,
         );
       },
       [setDraftElementReference],
@@ -509,7 +550,43 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
     }, []);
 
     /** Reset all live/discussion state (shared by doSessionCleanup & onDiscussionEnd) */
+    const teacherPauseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const finishTeacherPauseRef = useRef<() => Promise<void>>(async () => {});
+    /** Model judged the learner done; resume once the closing line finishes. */
+    const resumeWhenSpeechIdleRef = useRef(false);
+    const learnerDoneSessionIdRef = useRef<string | null>(null);
+    const teacherSpeechIdleRef = useRef(true);
+    const suppressSoftCloseUiRef = useRef(false);
+    const clearTeacherPauseTimer = useCallback(() => {
+      if (teacherPauseTimerRef.current) {
+        clearTimeout(teacherPauseTimerRef.current);
+        teacherPauseTimerRef.current = null;
+      }
+    }, []);
+    const armTeacherPauseTimer = useCallback(() => {
+      clearTeacherPauseTimer();
+      teacherPauseTimerRef.current = setTimeout(() => {
+        teacherPauseTimerRef.current = null;
+        void finishTeacherPauseRef.current();
+      }, TEACHER_PAUSE_IDLE_MS);
+    }, [clearTeacherPauseTimer]);
+    const confirmLearnerDoneClose = useCallback(() => {
+      if (!resumeWhenSpeechIdleRef.current || !learnerDoneSessionIdRef.current) return;
+      queueMicrotask(() => {
+        const sessionId = learnerDoneSessionIdRef.current;
+        if (!resumeWhenSpeechIdleRef.current || !sessionId) return;
+        resumeWhenSpeechIdleRef.current = false;
+        learnerDoneSessionIdRef.current = null;
+        clearTeacherPauseTimer();
+        void chatAreaRef.current?.confirmSoftClosingSession(sessionId);
+      });
+    }, [clearTeacherPauseTimer]);
+
     const resetLiveState = useCallback(() => {
+      clearTeacherPauseTimer();
+      resumeWhenSpeechIdleRef.current = false;
+      learnerDoneSessionIdRef.current = null;
+      suppressSoftCloseUiRef.current = false;
       setLiveSpeech(null);
       setSpeakingAgentId(null);
       setSpeechProgress(null);
@@ -521,7 +598,7 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
       setChatIsSoftClosing(false);
       setChatSessionType(null);
       setIsDiscussionPaused(false);
-    }, []);
+    }, [clearTeacherPauseTimer]);
 
     /** Full scene reset (scene switch) — resetLiveState + lecture/visual state */
     const resetSceneState = useCallback(
@@ -571,6 +648,31 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
 
       resetLiveState();
     }, [chatSessionType, resetLiveState, discussionTTS]);
+
+    /**
+     * The teacher has finished the paused explanation. End the Q&A and, when
+     * this pause interrupted the lecture, continue from the saved sentence.
+     */
+    const finishTeacherPause = useCallback(async () => {
+      clearTeacherPauseTimer();
+      const engine = engineRef.current;
+      const hadLectureInterruption = engine?.hasLectureInterruption() ?? false;
+      const sceneId = engine?.getCurrentSceneId() ?? null;
+      await chatAreaRef.current?.endActiveSession();
+      doSessionCleanup();
+      if (!hadLectureInterruption || !engine || !sceneId || !chatAreaRef.current) return;
+      if (engineRef.current !== engine || engine.isExhausted() || playbackCompleted) return;
+      if (engine.getMode() !== 'idle') return;
+      const sessionId = await chatAreaRef.current.startLecture(sceneId);
+      if (engineRef.current !== engine || engine.getMode() !== 'idle') {
+        await chatAreaRef.current.endSession(sessionId);
+        return;
+      }
+      lectureSessionIdRef.current = sessionId;
+      engine.continuePlayback();
+    }, [clearTeacherPauseTimer, doSessionCleanup, playbackCompleted]);
+    finishTeacherPauseRef.current = finishTeacherPause;
+    useEffect(() => clearTeacherPauseTimer, [clearTeacherPauseTimer]);
 
     // Shared stop-discussion handler (used by both Roundtable and Canvas toolbar)
     const handleStopDiscussion = useCallback(async () => {
@@ -979,10 +1081,11 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
             }
           },
           onUserInterrupt: (text) => {
-            // User interrupted → start a discussion via chat
             const snapshot = pendingInterruptElementReferenceRef.current;
             pendingInterruptElementReferenceRef.current = undefined;
-            void sendMessageWithElementReference(text, snapshot);
+            const addressedAgentId = pendingAddressedAgentIdRef.current;
+            pendingAddressedAgentIdRef.current = undefined;
+            void sendMessageWithElementReference(text, snapshot, addressedAgentId);
           },
           isAgentSelected: (agentId) => {
             const ids = useSettingsStore.getState().selectedAgentIds;
@@ -2224,6 +2327,8 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
                 softCloseDeadline={softCloseDeadline}
                 isTopicPending={isTopicPending}
                 canSendMessage={canSendReferencedMessage}
+                assistantNote={assistantNote}
+                onDismissAssistantNote={() => setAssistantNote(null)}
                 onMessageSend={async (msg) => {
                   const draft = showElementReference ? draftElementReferenceRef.current : null;
                   const elementReferenceSnapshot: ElementReferenceSendSnapshot | undefined = draft
@@ -2232,34 +2337,38 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
                         selectionVersion: draft.selectionVersion,
                       }
                     : undefined;
-                  // Always clear Level-1 pause state — the closure may hold a stale
-                  // isDiscussionPaused value (e.g. voice input's onTranscription callback
-                  // captures onMessageSend before React re-renders with the updated state).
+                  const mode = engineRef.current?.getMode() ?? engineMode;
+                  const addressed = resolveAddressedAgent(msg, staffAddressBook(selectedAgents, t));
+                  const teacher = selectedAgents.find((agent) => agent.role === 'teacher');
+                  const assistant = selectedAgents.find((agent) => agent.role === 'assistant');
+                  const inTeacherTurn =
+                    mode === 'live' ||
+                    (mode === 'paused' &&
+                      (chatSessionType === 'qa' || chatSessionType === 'discussion'));
+                  if (inTeacherTurn && chatSessionType !== 'discussion') clearTeacherPauseTimer();
+                  const pauseForTeacher = addressed?.role === 'teacher';
+                  // A question keeps the lecture subtitle. Only an explicit @ of the
+                  // teacher opens a Q&A on the stage, whether or not the lecture is playing.
+                  const sideChannel = !pauseForTeacher && !inTeacherTurn;
+                  const addressedAgentId = addressed
+                    ? addressed.id
+                    : inTeacherTurn && teacher
+                      ? teacher.id
+                      : (assistant?.id ?? teacher?.id);
+                  pendingAddressedAgentIdRef.current = addressedAgentId;
                   setIsDiscussionPaused(false);
-                  // Clear the sticky livePausedRef so the next agent-loop buffer
-                  // starts unpaused. (pauseActiveLiveBuffer sets a ref that new
-                  // buffers inherit — must be cleared before sendMessage creates one.)
-                  chatAreaRef.current?.resumeActiveLiveBuffer();
-                  // Flush any buffered / in-flight TTS audio from the previous
-                  // agent turn so it doesn't leak into the next round.
-                  discussionTTS.cleanup();
-                  // Clear soft-paused state — user is continuing the topic
-                  if (isTopicPending) {
-                    setIsTopicPending(false);
-                    setLiveSpeech(null);
-                    setSpeakingAgentId(null);
+                  if (!sideChannel) {
+                    setAssistantNote(null);
+                    chatAreaRef.current?.resumeActiveLiveBuffer();
+                    discussionTTS.cleanup();
+                    if (isTopicPending) {
+                      setIsTopicPending(false);
+                      setLiveSpeech(null);
+                      setSpeakingAgentId(null);
+                    }
+                    setChatIsSoftClosing(false);
                   }
-                  setChatIsSoftClosing(false);
-                  // User interrupts during playback — handleUserInterrupt triggers
-                  // onUserInterrupt callback which already calls sendMessage, so skip
-                  // the direct sendMessage below to avoid sending twice.
-                  // Include 'paused' because onInputActivate pauses the engine before
-                  // the user finishes typing — without this the interrupt position
-                  // would never be saved and resuming after QA skips to the next sentence.
-                  if (
-                    engineRef.current &&
-                    (engineMode === 'playing' || engineMode === 'live' || engineMode === 'paused')
-                  ) {
+                  if (!sideChannel && engineRef.current) {
                     pendingInterruptElementReferenceRef.current = elementReferenceSnapshot;
                     try {
                       engineRef.current.handleUserInterrupt(msg);
@@ -2267,19 +2376,21 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
                       pendingInterruptElementReferenceRef.current = undefined;
                     }
                   } else {
-                    void sendMessageWithElementReference(msg, elementReferenceSnapshot);
+                    void sendMessageWithElementReference(
+                      msg,
+                      elementReferenceSnapshot,
+                      addressedAgentId,
+                    );
+                    pendingAddressedAgentIdRef.current = undefined;
                   }
-                  // A send returns the learner to the latest messages on mobile.
                   chatAreaRef.current?.switchToTab('chat', { followLatest: true });
-                  setIsCueUser(false);
-                  setCueUserReplies(undefined);
-                  // Immediately mark streaming for synchronized stop button
-                  setChatIsStreaming(true);
-                  setChatSessionType(chatSessionType || 'qa');
-                  // Optimistic thinking: show thinking dots immediately so there's
-                  // no blank gap between userMessage expiry and the SSE thinking event.
-                  // The real SSE event will overwrite this with the same or updated value.
-                  setThinkingState({ stage: 'director' });
+                  if (!sideChannel) {
+                    setIsCueUser(false);
+                    setCueUserReplies(undefined);
+                    setChatIsStreaming(true);
+                    setChatSessionType(chatSessionType || 'qa');
+                    setThinkingState({ stage: 'director' });
+                  }
                 }}
                 onDiscussionStart={() => {
                   // User clicks "Join" on ProactiveCard
@@ -2295,10 +2406,10 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
                   handleContinueDiscussion();
                 }}
                 onInputActivate={() => {
-                  // Level-1 pause: freeze buffer tick + TTS audio while SSE keeps buffering.
-                  // User resumes manually via Space / pause button after closing the input.
-                  // No isDiscussionPaused guard — always attempt to pause the buffer.
-                  // The return value ensures UI state stays in sync with buffer state.
+                  const mode = engineRef.current?.getMode();
+                  // Opening the composer leaves a lecture untouched. Pausing the
+                  // shared speech queue here would cut off the teacher's voice.
+                  if (mode === 'playing') return;
                   if (chatSessionType === 'qa' || chatSessionType === 'discussion') {
                     const paused = chatAreaRef.current?.pauseActiveLiveBuffer();
                     if (paused) {
@@ -2306,9 +2417,8 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
                       setIsDiscussionPaused(true);
                     }
                   }
-                  // Also pause playback engine
-                  if (engineRef.current && (engineMode === 'playing' || engineMode === 'live')) {
-                    engineRef.current.pause();
+                  if (mode === 'live') {
+                    engineRef.current?.pause();
                   }
                 }}
                 onResumeTopic={doResumeTopic}
@@ -2420,11 +2530,41 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
               void handleJumpToAction(sceneId, actionIndex);
             }}
             onLiveSpeech={(text, agentId) => {
+              if (text === null && agentId === null) teacherSpeechIdleRef.current = true;
+              else if (text) teacherSpeechIdleRef.current = false;
+              // An assistant answer beside the lecture stays in the discussion
+              // note. The subtitle keeps the teacher's line until a teacher Q&A.
+              if (lectureOwnsStage(engineRef.current?.getMode(), chatSessionType)) {
+                if (text && agentId) {
+                  const agent = selectedAgents.find((item) => item.id === agentId);
+                  if (agent?.role === 'assistant') {
+                    const translated = t(`settings.agentNames.${agent.id}`);
+                    setAssistantNote({
+                      name: translated.startsWith('settings.') ? agent.name : translated,
+                      text,
+                    });
+                  }
+                }
+                return;
+              }
               // Capture epoch at call time — discard if scene has changed since
               const epoch = sceneEpochRef.current;
               // Use queueMicrotask to let any pending scene-switch reset settle first
               queueMicrotask(() => {
                 if (sceneEpochRef.current !== epoch) return; // stale — scene changed
+                if (text === null && agentId === null) {
+                  const sessionType =
+                    chatAreaRef.current?.getActiveSessionType?.() ?? chatSessionType;
+                  if (sessionType === 'qa') {
+                    setChatIsStreaming(false);
+                    if (resumeWhenSpeechIdleRef.current) {
+                      confirmLearnerDoneClose();
+                      return;
+                    }
+                    armTeacherPauseTimer();
+                    return;
+                  }
+                }
                 setLiveSpeech(text);
                 if (agentId !== undefined) {
                   setSpeakingAgentId(agentId);
@@ -2442,6 +2582,7 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
               });
             }}
             onSpeechProgress={(ratio) => {
+              if (lectureOwnsStage(engineRef.current?.getMode(), chatSessionType)) return;
               const epoch = sceneEpochRef.current;
               queueMicrotask(() => {
                 if (sceneEpochRef.current !== epoch) return;
@@ -2449,6 +2590,7 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
               });
             }}
             onThinking={(state) => {
+              if (lectureOwnsStage(engineRef.current?.getMode(), chatSessionType)) return;
               const epoch = sceneEpochRef.current;
               queueMicrotask(() => {
                 if (sceneEpochRef.current !== epoch) return;
@@ -2456,25 +2598,55 @@ export const PlaybackChromeRoot = forwardRef<PlaybackChromeRootHandle, PlaybackC
               });
             }}
             onCueUser={(fromAgentId, _prompt, options) => {
+              if (lectureOwnsStage(engineRef.current?.getMode(), chatSessionType)) return;
+              const sessionType = chatAreaRef.current?.getActiveSessionType?.() ?? chatSessionType;
+              // A teacher explanation stays on the subtitle. No reply chips and
+              // no assigned turn; silence or the director judging "got it" ends it.
+              if (sessionType === 'qa') {
+                armTeacherPauseTimer();
+                return;
+              }
               const labels = normalizeCueUserOptions(options);
               setCueUserReplies(labels ? { labels, fromAgentId } : undefined);
               setIsCueUser(true);
             }}
             onLiveSessionError={handleLiveSessionError}
             onLiveSessionStopping={discussionTTS.cleanup}
-            onSoftCloseSession={() => {
+            onSoftCloseSession={(payload) => {
               setThinkingState(null);
               setSpeechProgress(null);
               setIsCueUser(false);
               setCueUserReplies(undefined);
               setActiveBubbleId(null);
+              const sessionType = chatAreaRef.current?.getActiveSessionType?.() ?? chatSessionType;
+              if (sessionType !== 'qa') return;
+              clearTeacherPauseTimer();
+              if (payload.endReason !== 'user_done' && payload.endReason !== 'back_to_lesson') {
+                return;
+              }
+              learnerDoneSessionIdRef.current = payload.sessionId;
+              resumeWhenSpeechIdleRef.current = true;
+              suppressSoftCloseUiRef.current = true;
+              if (teacherSpeechIdleRef.current) confirmLearnerDoneClose();
             }}
             onSoftClosingChange={(softClosing, deadline) => {
+              if (suppressSoftCloseUiRef.current) {
+                setChatIsSoftClosing(false);
+                setSoftCloseDeadline(undefined);
+                return;
+              }
               setChatIsSoftClosing(softClosing);
               setSoftCloseDeadline(deadline);
             }}
             onStopSession={handleSessionStop}
-            onSegmentSealed={discussionTTS.handleSegmentSealed}
+            onSegmentSealed={(messageId, partId, fullText, agentId) => {
+              // The lecture owns the only spoken voice. An assistant answer is
+              // text in the chat; speaking it would cancel the teacher's line.
+              if (lectureOwnsStage(engineRef.current?.getMode(), chatSessionType)) return;
+              const role = selectedAgents.find((agent) => agent.id === agentId)?.role;
+              if (role === 'assistant') return;
+              discussionTTS.handleSegmentSealed(messageId, partId, fullText, agentId);
+            }}
             shouldHoldAfterReveal={discussionTTS.shouldHold}
           />
         </div>

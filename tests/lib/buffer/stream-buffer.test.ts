@@ -546,4 +546,179 @@ describe('StreamBuffer speech hold per segment', () => {
     expect(firstShown.p2).toBeLessThan(3000);
     buffer.shutdown();
   });
+
+  it('draws on the whiteboard while the sentence is still being spoken', async () => {
+    vi.useFakeTimers();
+    let now = 0;
+    const speechEndsAt = 5000;
+    const actions: string[] = [];
+    const speechClears: number[] = [];
+    let spoken = '';
+    let doneAt = -1;
+    const buffer = new StreamBuffer(
+      {
+        onAgentStart() {},
+        onAgentEnd() {},
+        onTextReveal() {},
+        onActionReady(_messageId, data) {
+          actions.push(data.actionName);
+        },
+        onLiveSpeech(text, agentId) {
+          if (text) spoken = text;
+          if (text === null && agentId === null) speechClears.push(now);
+        },
+        onSpeechProgress() {},
+        onThinking() {},
+        onCueUser() {},
+        onDone() {
+          doneAt = now;
+        },
+        onError(message) {
+          throw new Error(message);
+        },
+        shouldHoldAfterReveal() {
+          return { holding: now < speechEndsAt, segmentDone: now >= speechEndsAt ? 1 : 0 };
+        },
+      },
+      { tickMs: 30, charsPerTick: 100, postTextDelayMs: 1200, actionDelayMs: 800 },
+    );
+    buffer.pushAgentStart({ messageId: 'm1', agentId: 'teacher', agentName: 'Teacher' });
+    buffer.pushText('m1', '堆是一棵完全二叉树。');
+    buffer.pushAction({
+      messageId: 'm1',
+      actionId: 'shape-1',
+      actionName: 'wb_draw_shape',
+      params: {},
+      agentId: 'teacher',
+    });
+    buffer.pushAction({
+      messageId: 'm1',
+      actionId: 'text-1',
+      actionName: 'wb_draw_text',
+      params: {},
+      agentId: 'teacher',
+    });
+    buffer.pushDone({ totalActions: 2, totalAgents: 1 });
+    buffer.start();
+
+    for (; now < 2000; now += 30) await vi.advanceTimersByTimeAsync(30);
+    expect(actions).toEqual(['wb_draw_shape', 'wb_draw_text']);
+    expect(spoken).toBe('堆是一棵完全二叉树。');
+    expect(speechClears).toEqual([]);
+    expect(doneAt).toBe(-1);
+
+    for (; now < 6000; now += 30) await vi.advanceTimersByTimeAsync(30);
+    expect(doneAt).toBeGreaterThanOrEqual(speechEndsAt);
+    expect(speechClears.length).toBeGreaterThan(0);
+    buffer.shutdown();
+  });
+
+  it('spotlights while the sentence is still being spoken', async () => {
+    vi.useFakeTimers();
+    let now = 0;
+    const speechEndsAt = 3000;
+    const actionsAt: number[] = [];
+    let spoken = '';
+    const buffer = new StreamBuffer(
+      {
+        onAgentStart() {},
+        onAgentEnd() {},
+        onTextReveal() {},
+        onActionReady() {
+          actionsAt.push(now);
+        },
+        onLiveSpeech(text) {
+          if (text) spoken = text;
+        },
+        onSpeechProgress() {},
+        onThinking() {},
+        onCueUser() {},
+        onDone() {},
+        onError(message) {
+          throw new Error(message);
+        },
+        shouldHoldAfterReveal() {
+          return { holding: now < speechEndsAt, segmentDone: now >= speechEndsAt ? 1 : 0 };
+        },
+      },
+      { tickMs: 30, charsPerTick: 100, postTextDelayMs: 0 },
+    );
+    buffer.pushAgentStart({ messageId: 'm1', agentId: 'teacher', agentName: 'Teacher' });
+    buffer.pushText('m1', '看这一行。');
+    buffer.pushAction({
+      messageId: 'm1',
+      actionId: 'spot-1',
+      actionName: 'spotlight',
+      params: {},
+      agentId: 'teacher',
+    });
+    buffer.start();
+
+    for (; now < 1000; now += 30) await vi.advanceTimersByTimeAsync(30);
+    expect(actionsAt.length).toBeGreaterThan(0);
+    expect(actionsAt[0]).toBeLessThan(speechEndsAt);
+    expect(spoken).toBe('看这一行。');
+    buffer.shutdown();
+  });
+
+  it('starts the silence cue only after both the sentence and the whiteboard finish', async () => {
+    vi.useFakeTimers();
+    let now = 0;
+    const speechEndsAt = 1000;
+    let resolveDraw: (() => void) | undefined;
+    const draw = new Promise<void>((resolve) => {
+      resolveDraw = resolve;
+    });
+    const cues: number[] = [];
+    const dones: number[] = [];
+    const buffer = new StreamBuffer(
+      {
+        onAgentStart() {},
+        onAgentEnd() {},
+        onTextReveal() {},
+        onActionReady() {
+          return draw;
+        },
+        onLiveSpeech() {},
+        onSpeechProgress() {},
+        onThinking() {},
+        onCueUser() {
+          cues.push(now);
+        },
+        onDone() {
+          dones.push(now);
+        },
+        onError(message) {
+          throw new Error(message);
+        },
+        shouldHoldAfterReveal() {
+          return { holding: now < speechEndsAt, segmentDone: now >= speechEndsAt ? 1 : 0 };
+        },
+      },
+      { tickMs: 30, charsPerTick: 100, postTextDelayMs: 0, actionDelayMs: 0 },
+    );
+    buffer.pushAgentStart({ messageId: 'm1', agentId: 'teacher', agentName: 'Teacher' });
+    buffer.pushText('m1', '堆从最后一个非叶子节点往上调整。');
+    buffer.pushAction({
+      messageId: 'm1',
+      actionId: 'shape-1',
+      actionName: 'wb_draw_shape',
+      params: {},
+      agentId: 'teacher',
+    });
+    buffer.pushCueUser({ fromAgentId: 'teacher' });
+    buffer.pushDone({ totalActions: 1, totalAgents: 1 });
+    buffer.start();
+
+    for (; now < 2000; now += 30) await vi.advanceTimersByTimeAsync(30);
+    expect(cues).toEqual([]);
+    expect(dones).toEqual([]);
+
+    resolveDraw?.();
+    for (; now < 2500; now += 30) await vi.advanceTimersByTimeAsync(30);
+    expect(cues.length).toBe(1);
+    expect(cues[0]).toBeGreaterThanOrEqual(2000);
+    expect(dones.length).toBe(1);
+    buffer.shutdown();
+  });
 });

@@ -673,7 +673,7 @@ export function AgentBar() {
         presetIds.unshift(teacherAgent.id);
       }
       setSelectedAgentIds(
-        presetIds.length > 0 ? presetIds : ['default-1', 'default-2', 'default-3'],
+        presetIds.length > 0 ? presetIds : ['default-1', 'default-2'],
       );
     } else {
       // Auto mode plays the current classroom's generated agents — leaving the
@@ -903,7 +903,7 @@ export function AgentBar() {
               {agentMode === 'preset' ? (
                 <div className="max-h-56 overflow-y-auto -mx-0.5">
                   {agents
-                    .filter((a) => a.role !== 'teacher')
+                    .filter((a) => a.role === 'assistant')
                     .map((agent, idx) => renderAgentRow(agent, idx + 1, false))}
                 </div>
               ) : (

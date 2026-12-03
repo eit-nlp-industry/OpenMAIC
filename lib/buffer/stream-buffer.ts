@@ -110,7 +110,8 @@ export interface StreamBufferCallbacks {
   onActionReady(messageId: string, data: ActionItem, signal: AbortSignal): void | Promise<void>;
   /**
    * Unified speech feed for the Roundtable bubble.
-   * Reports only the CURRENT segment text (resets on action / agent switch).
+   * Reports only the CURRENT segment text (resets on a non-whiteboard action / agent switch).
+   * Whiteboard actions keep the current sentence, so the voice can continue while the board changes.
    * Called with (null, null) when buffer completes or is disposed.
    */
   onLiveSpeech(text: string | null, agentId: string | null): void;
@@ -172,6 +173,11 @@ export interface StreamBufferOptions {
 }
 
 // ─── StreamBuffer Class ──────────────────────────────────────────────
+
+/** Whiteboard, spotlight, and laser play under the current sentence instead of after it. */
+function playsDuringSpeech(actionName: string): boolean {
+  return actionName.startsWith('wb_') || actionName === 'spotlight' || actionName === 'laser';
+}
 
 export class StreamBuffer {
   // Queue
@@ -408,10 +414,12 @@ export class StreamBuffer {
             this.cb.onSpeechProgress(1);
             break;
           case 'action':
-            this.currentSegmentText = '';
+            if (!playsDuringSpeech(item.actionName)) {
+              this.currentSegmentText = '';
+              this.cb.onLiveSpeech(null, this.currentAgentId);
+            }
             await this.trackAction(item);
             if (this._disposed) return;
-            this.cb.onLiveSpeech(null, this.currentAgentId);
             break;
           case 'agent_start':
             this.currentAgentId = item.agentId;
@@ -531,8 +539,15 @@ export class StreamBuffer {
 
     if (this._actionCompletion) return;
 
-    // TTS hold: after post-text delay, keep the bubble on screen while audio plays
+    // TTS hold: after post-text delay, keep the bubble on screen while audio plays.
+    // Whiteboard actions that arrive during the hold start immediately, under the voice.
     if (this._holdingForTTS) {
+      if (this.visualFollowsSpeech()) {
+        this._holdingForTTS = false;
+        this._holdSegmentSnapshot = -1;
+        this.advanceNonText();
+        return;
+      }
       const result = this.cb.shouldHoldAfterReveal?.(
         this._heldText?.messageId,
         this._heldText?.partId,
@@ -570,6 +585,9 @@ export class StreamBuffer {
 
     switch (item.kind) {
       case 'text': {
+        // The next sentence waits until this one has been spoken.
+        if (this._heldText && this.beginSpeechHold()) return;
+
         // Advance character cursor
         this.charCursor = Math.min(this.charCursor + this.charsPerTick, item.text.length);
         const revealed = item.text.slice(0, this.charCursor);
@@ -593,6 +611,12 @@ export class StreamBuffer {
           this.charCursor = 0;
 
           this._heldText = { messageId: item.messageId, partId: item.partId };
+
+          // A whiteboard sketch plays under the sentence that is still being spoken.
+          if (this.visualFollowsSpeech()) {
+            this.advanceNonText();
+            return;
+          }
 
           // Fixed pause after text finishes — gives the reader a breathing gap
           // before the next action or agent turn fires.
@@ -656,6 +680,9 @@ export class StreamBuffer {
         break;
 
       case 'cue_user':
+        // The silence timer starts from this cue. Wait until the sentence has
+        // been spoken; visual actions already ran, because they sit ahead of it.
+        if (this.beginSpeechHold()) return;
         if (item.options) this.cb.onCueUser(item.fromAgentId, item.prompt, item.options);
         else this.cb.onCueUser(item.fromAgentId, item.prompt);
         this.readIndex++;
@@ -664,6 +691,7 @@ export class StreamBuffer {
         break;
 
       case 'done':
+        if (this.beginSpeechHold()) return;
         this.cb.onLiveSpeech(null, null);
         this.cb.onSpeechProgress(null);
         this.cb.onThinking(null);
@@ -718,10 +746,12 @@ export class StreamBuffer {
           this.cb.onThinking(next);
           break;
         case 'cue_user':
+          if (this.beginSpeechHold()) return;
           if (next.options) this.cb.onCueUser(next.fromAgentId, next.prompt, next.options);
           else this.cb.onCueUser(next.fromAgentId, next.prompt);
           break;
         case 'done':
+          if (this.beginSpeechHold()) return;
           this.cb.onLiveSpeech(null, null);
           this.cb.onSpeechProgress(null);
           this.cb.onThinking(null);
@@ -743,9 +773,33 @@ export class StreamBuffer {
     }
   }
 
+  /** The next queued step is a visual the teacher can show while still speaking. */
+  private visualFollowsSpeech(): boolean {
+    for (let index = this.readIndex; index < this.items.length; index++) {
+      const item = this.items[index];
+      if (item.kind === 'agent_end' || item.kind === 'thinking') continue;
+      return item.kind === 'action' && playsDuringSpeech(item.actionName);
+    }
+    return false;
+  }
+
+  /** Keep the current sentence up until its audio finishes. Returns true when the tick should wait. */
+  private beginSpeechHold(): boolean {
+    if (!this._heldText || !this.cb.shouldHoldAfterReveal) return false;
+    const result = this.cb.shouldHoldAfterReveal(this._heldText.messageId, this._heldText.partId);
+    const holding = typeof result === 'object' ? result.holding : Boolean(result);
+    if (!holding) return false;
+    this._holdingForTTS = true;
+    this._holdSegmentSnapshot = typeof result === 'object' ? result.segmentDone : -1;
+    return true;
+  }
+
   private startAction(item: ActionItem): void {
-    this.currentSegmentText = '';
-    this.cb.onLiveSpeech(null, this.currentAgentId);
+    // These visuals keep the spoken sentence on screen and do not cut off its audio.
+    if (!playsDuringSpeech(item.actionName)) {
+      this.currentSegmentText = '';
+      this.cb.onLiveSpeech(null, this.currentAgentId);
+    }
     this.readIndex++;
     this.charCursor = 0;
     this._dwellTicksRemaining = this.actionDelayTicks;

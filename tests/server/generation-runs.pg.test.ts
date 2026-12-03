@@ -590,7 +590,7 @@ describe.skipIf(!contractUrl)('generation runs on PostgreSQL', () => {
     expect(await drive(defaults.id, services)).toBe('completed');
     expect(
       (calls.sceneContent[before]!.agents as Array<{ id: string }>).map((agent) => agent.id),
-    ).toEqual(['default-1', 'default-2', 'default-3']);
+    ).toEqual(['default-1', 'default-2']);
 
     // An edited outline is a new revision, and the run generates exactly it.
     const edited = await start();
@@ -1927,7 +1927,7 @@ describe.skipIf(!contractUrl)('generation runs on PostgreSQL', () => {
     expect(await drive(run.id, services)).toBe('completed');
     expect(
       (calls.sceneContent[0]!.agents as Array<{ id: string }>).map((agent) => agent.id),
-    ).toEqual(['default-1', 'default-2', 'default-3']);
+    ).toEqual(['default-1', 'default-2']);
   });
 
   it('a scene of a type no content path supports fails at its content step, as in the browser', async () => {

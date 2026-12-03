@@ -54,7 +54,7 @@ import { validateAppScene } from '@/lib/document-store/validators';
 import { sceneCarriesMediaReference } from '@/lib/media/generated-media-references';
 import { buildVideoManifestFromOutlines } from '@/lib/media/video-manifest';
 import { createLogger } from '@/lib/logger';
-import { BUILT_IN_AGENTS } from '@/lib/orchestration/registry/built-in';
+import { BUILT_IN_AGENTS, DEFAULT_PRESET_AGENT_IDS } from '@/lib/orchestration/registry/built-in';
 import type { AgentConfig } from '@/lib/orchestration/registry/types';
 import { generateClassroomId } from '@/lib/server/classroom-persistence';
 import { normalizeSceneOutlines } from '@/lib/server/generation/outline-schema';
@@ -204,9 +204,6 @@ const AGENT_AVATARS = [
     desc: 'Girl reading a book intently, long dark hair, intellectual and focused',
   },
 ];
-
-/** The preset agents a learner has before choosing any (the browser's settings default). */
-export const DEFAULT_PRESET_AGENT_IDS = ['default-1', 'default-2', 'default-3'];
 
 /** The topic a stage is named after until the outline names the course. */
 function topicFromRequirement(requirement: string): string {

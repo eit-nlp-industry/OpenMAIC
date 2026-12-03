@@ -42,7 +42,7 @@ function llmAgents(extra: Record<string, unknown>) {
       },
       {
         name: 'Sam',
-        role: 'student',
+        role: 'assistant',
         persona: 'Curious learner.',
         avatar: '/b.png',
         color: '#222222',
@@ -249,7 +249,7 @@ describe('agent profiles step — voiceDesign', () => {
           },
           {
             name: 'Sam',
-            role: 'student',
+            role: 'assistant',
             persona: 'Curious learner.',
             avatar: '/b.png',
             color: '#222222',
