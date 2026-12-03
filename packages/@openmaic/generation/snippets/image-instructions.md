@@ -3,7 +3,8 @@
 Use image generation only for slide scenes that need a static visual and have no suitable source image.
 
 - Prefer `suggestedImageIds` when a suitable source/PDF image exists
-- Add a `mediaGenerations` entry only when a generated image genuinely enhances the content
+- Add a `mediaGenerations` entry only when a generated image genuinely enhances the content.
+- If an illustration is useful as a paced reveal during the explanation (a diagram, physical mechanism, or worked example), set `"placement": "whiteboard"` on that image entry. It is reserved for the board and is absent from the opening slide. Use at most one such image per slide. Prefer an already available course image when it would teach the same point.
 - Use `type: "image"`
 - Each image request specifies: `prompt` (description for the generation model), `elementId` (unique placeholder), and optionally `aspectRatio` (default "16:9") and `style`
 - **Image IDs**: use `"gen_img_1"`, `"gen_img_2"`, etc. IDs are globally unique across the entire course, not reset per scene

@@ -94,6 +94,44 @@ Start playback of a video element on the slide. This is a synchronous action —
 - Videos do NOT autoplay when entering a slide — they wait for a `play_video` action
 - Only use this action when the slide contains a video element with a valid `src`
 
+### Optional whiteboard work
+
+Decide whether this slide needs a whiteboard from its content before composing the narration.
+
+- **Use the whiteboard for a multi-step worked derivation** whenever the learner should follow how one step leads to the next, including solving an equation, proving a result, tracing an algorithm, or walking through a state change. A slide that already lists the steps or shows the answer is a reference: use the board to reveal and explain the intermediate states in sequence.
+- For other slides, use a board only when a worked comparison, diagram, or example adds helpful teaching evidence. Skip it for a cover, simple definition, recap, or video-only segment.
+
+- Introduce the idea on the slide. Then open the board, draw one meaningful group, and explain it in a short speech item. Repeat draw → explain for each new step. Do not draw the entire answer before its first explanation.
+- Keep each board independent of other slides. Use a 1000 × 563 canvas, leave roughly 40 units of padding, and keep groups legible and separate. The player prepares a clean board at the first drawing.
+- Close the board before pointing at the slide, playing a video, initiating discussion, or leaving the page. Never expect a board action to interrupt ongoing speech or video.
+- Use an approved whiteboard image only if it lets the learner inspect a relevant detail at that point. A board illustration planned in the outline is an intentional reveal: place it immediately before its explanation. An existing slide picture can be reused to compare it with a later formula or note. Use only source IDs listed under Approved whiteboard image source IDs. Do not invent URLs or IDs. Keep the image's aspect ratio and leave room for the next board steps.
+- Use the teaching language for visible labels. Use plain text for labels, LaTeX for formulas, and only real or explicitly illustrative data for tables and charts. Select only the types that help teach this page.
+
+| Whiteboard action | `params` |
+| --- | --- |
+| `wb_open`, `wb_close` | Empty object `{}` |
+| `wb_draw_text` | `content`, `x`, `y`, `width`, `height`, `fontSize`, optional `color` |
+| `wb_draw_image` | `src` (an approved source ID), `x`, `y`, `width`, `height` |
+| `wb_draw_shape` | `shape` (`rectangle`, `circle`, `triangle`), `x`, `y`, `width`, `height`, optional `fillColor` |
+| `wb_draw_line` | `startX`, `startY`, `endX`, `endY`, optional `color`, `width`, `style` (`solid` or `dashed`), `points` (`["", "arrow"]` for a forward arrow) |
+| `wb_draw_latex` | `latex` (LaTeX body without delimiters, escape backslashes in JSON), `x`, `y`, `width`, `height` |
+| `wb_draw_table` | `x`, `y`, `width`, `height`, `data` (rectangular string rows, first row is the header) |
+| `wb_draw_chart` | `chartType` (`column`, `bar`, `line`, `pie`, `ring`, `area`, `radar`, `scatter`), `x`, `y`, `width`, `height`, `data: {labels, legends, series}` (string labels, one numeric row per legend, one value per label) |
+| `wb_draw_code` | `language`, `code`, `x`, `y`, `width`, `height`, optional `fileName` |
+| `wb_delete` | `elementId` matching an earlier drawing on this board. Set the same unique `elementId` on the drawing when planning to remove it. |
+
+```json
+[
+  {"type":"text","content":"Let us solve this in two steps."},
+  {"type":"action","name":"wb_open","params":{}},
+  {"type":"action","name":"wb_draw_latex","params":{"latex":"x+3=5","x":70,"y":100,"width":500,"height":65}},
+  {"type":"text","content":"Subtract three from both sides to keep the equation balanced."},
+  {"type":"action","name":"wb_draw_latex","params":{"latex":"x=2","x":70,"y":240,"width":500,"height":65}},
+  {"type":"text","content":"That leaves x equal to two."},
+  {"type":"action","name":"wb_close","params":{}}
+]
+```
+
 ### discussion (Interactive Discussion)
 
 Initiate classroom discussion, suitable for segments requiring student reflection.
@@ -166,14 +204,14 @@ Elements to focus on should be **key content currently being discussed**:
 
 ### 3. Pacing Control
 
-- Generate 5-10 action/text objects for a natural teaching flow
+- Use 5-10 action/text objects on a typical slide. A whiteboard slide may use more, but keep it to one compact demonstration with a few drawing beats.
 - Each spotlight should be paired with a corresponding text object
 
 ---
 
 ## Important Notes
 
-1. **elementId must be valid**: Only use IDs provided in the element list
+1. **Slide elementId must be valid**: For spotlight, laser, and video, use an ID from the slide element list.
 2. **Generate speech content**: Write natural teaching speech based on the key points and description
 3. **Proper coordination**: Each spotlight should precede its corresponding text object
 4. **Content matching**: Speech text should relate to the focused element content

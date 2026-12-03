@@ -83,6 +83,8 @@ export interface WidgetOutline {
 
 export interface MediaGenerationRequest {
   type: 'image' | 'video';
+  /** An image reserved for the playback whiteboard instead of the slide canvas. */
+  placement?: 'whiteboard';
   prompt: string;
   elementId: string;
   aspectRatio?: '16:9' | '4:3' | '1:1' | '9:16';

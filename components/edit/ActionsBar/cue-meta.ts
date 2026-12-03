@@ -18,6 +18,7 @@ import {
   Flag,
   Focus,
   Highlighter,
+  ImageIcon,
   Minus,
   PenLine,
   Play,
@@ -95,6 +96,7 @@ const META: Record<ActionType, CueMeta> = {
     glyph: 'text-sky-600 bg-sky-500/10 dark:text-sky-400',
     dash: 'border-primary/40',
   },
+  wb_draw_image: { icon: ImageIcon, labelKey: 'edit.cue.whiteboardImage', ...WHITEBOARD_TINT },
   wb_draw_latex: {
     icon: Sigma,
     labelKey: 'edit.cue.whiteboardLatex',

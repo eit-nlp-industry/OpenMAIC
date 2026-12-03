@@ -11,7 +11,8 @@ import {
   isWhiteboardReferenceAvailable,
 } from '@/lib/whiteboard/element-reference';
 import { WhiteboardCanvas, type WhiteboardCanvasHandle } from './whiteboard-canvas';
-import { WhiteboardWindow } from './whiteboard-window';
+import { WhiteboardFrame, WHITEBOARD_SHELL_CLASS } from './whiteboard-frame';
+import { cn } from '@/lib/utils';
 import { WhiteboardHistory } from './whiteboard-history';
 import { useStageStore } from '@/lib/store';
 import { useCanvasStore } from '@/lib/store/canvas';
@@ -242,97 +243,60 @@ export function Whiteboard({
     );
   }
 
+  if (!isOpen) return null;
+
   return (
-    <>
-      {/* Main Whiteboard Overlay */}
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.92, y: 30 }}
-            animate={{
-              opacity: 1,
-              scale: 1,
-              y: 0,
-              transition: {
-                type: 'spring',
-                stiffness: 120,
-                damping: 18,
-                mass: 1.2,
-              },
-            }}
-            exit={{
-              opacity: 0,
-              scale: 0.95,
-              y: 16,
-              transition: { duration: 0.5, ease: [0.4, 0, 0.2, 1] },
-            }}
-            className="pointer-events-none absolute inset-0 z-[120]"
-          >
-            <WhiteboardWindow
-              // The classroom opens the sheet over the whole stage; the learner may then move it.
-              initial={({ width, height }) => ({
-                x: 16,
-                y: 16,
-                width: width - 32,
-                height: height - 32,
-              })}
-              title={t('whiteboard.title')}
-              whiteboard={whiteboard}
-              contentRef={contentRef}
-              onClose={onClose}
-              actions={
-                <>
-                  {!runtimeAuthoritative && (
-                    <>
-                      <motion.button
-                        type="button"
-                        onClick={handleClear}
-                        disabled={isClearing || elementCount === 0}
-                        whileTap={{ scale: 0.9 }}
-                        className="p-2 text-gray-400 dark:text-gray-500 hover:text-red-500 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors disabled:opacity-40 disabled:pointer-events-none"
-                        title={t('whiteboard.clear')}
-                      >
-                        <motion.div
-                          animate={
-                            isClearing ? { rotate: [0, -15, 15, -10, 10, 0] } : { rotate: 0 }
-                          }
-                          transition={
-                            isClearing ? { duration: 0.5, ease: 'easeInOut' } : { duration: 0.2 }
-                          }
-                        >
-                          <Eraser className="w-4 h-4" />
-                        </motion.div>
-                      </motion.button>
-                      <div className="relative">
-                        <motion.button
-                          type="button"
-                          onClick={() => setHistoryOpen(!historyOpen)}
-                          whileTap={{ scale: 0.9 }}
-                          className="relative p-2 text-gray-400 dark:text-gray-500 hover:text-purple-500 dark:hover:text-purple-400 hover:bg-purple-50 dark:hover:bg-purple-900/20 rounded-lg transition-colors"
-                          title={t('whiteboard.history')}
-                        >
-                          <History className="w-4 h-4" />
-                          {snapshotCount > 0 && (
-                            <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-purple-500 text-white text-[10px] font-bold flex items-center justify-center">
-                              {snapshotCount}
-                            </span>
-                          )}
-                        </motion.button>
-                        <WhiteboardHistory
-                          isOpen={historyOpen}
-                          onClose={() => setHistoryOpen(false)}
-                        />
-                      </div>
-                    </>
-                  )}
-                </>
-              }
-            >
-              {elementPickOverlay}
-            </WhiteboardWindow>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </>
+    <div className={cn(WHITEBOARD_SHELL_CLASS, 'h-full w-full rounded-xl shadow-sm')}>
+      <WhiteboardFrame
+        title={t('whiteboard.title')}
+        whiteboard={whiteboard}
+        contentRef={contentRef}
+        onClose={onClose}
+        actions={
+          <>
+            {!runtimeAuthoritative && (
+              <>
+                <motion.button
+                  type="button"
+                  onClick={handleClear}
+                  disabled={isClearing || elementCount === 0}
+                  whileTap={{ scale: 0.9 }}
+                  className="p-2 text-gray-400 dark:text-gray-500 hover:text-red-500 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors disabled:opacity-40 disabled:pointer-events-none"
+                  title={t('whiteboard.clear')}
+                >
+                  <motion.div
+                    animate={isClearing ? { rotate: [0, -15, 15, -10, 10, 0] } : { rotate: 0 }}
+                    transition={
+                      isClearing ? { duration: 0.5, ease: 'easeInOut' } : { duration: 0.2 }
+                    }
+                  >
+                    <Eraser className="w-4 h-4" />
+                  </motion.div>
+                </motion.button>
+                <div className="relative">
+                  <motion.button
+                    type="button"
+                    onClick={() => setHistoryOpen(!historyOpen)}
+                    whileTap={{ scale: 0.9 }}
+                    className="relative p-2 text-gray-400 dark:text-gray-500 hover:text-purple-500 dark:hover:text-purple-400 hover:bg-purple-50 dark:hover:bg-purple-900/20 rounded-lg transition-colors"
+                    title={t('whiteboard.history')}
+                  >
+                    <History className="w-4 h-4" />
+                    {snapshotCount > 0 && (
+                      <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-purple-500 text-white text-[10px] font-bold flex items-center justify-center">
+                        {snapshotCount}
+                      </span>
+                    )}
+                  </motion.button>
+                  <WhiteboardHistory isOpen={historyOpen} onClose={() => setHistoryOpen(false)} />
+                </div>
+              </>
+            )}
+          </>
+        }
+      >
+        {elementPickOverlay}
+      </WhiteboardFrame>
+    </div>
   );
 }

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { enumerateAssetManifest } from '@openmaic/dsl';
 
 import {
+  rewriteSceneMediaReference,
   rewriteSlideMediaReference,
+  sceneMediaPlaceholders,
   rewriteStageMediaReference,
   sceneCarriesMediaReference,
 } from '@/lib/media/generated-media-references';
@@ -31,6 +34,32 @@ function slideScene(order: number, elements: unknown[]): Scene {
 }
 
 describe('generated media references', () => {
+  it('replaces a generated reference used only by a whiteboard playback action', () => {
+    const scene = slideScene(0, []);
+    scene.actions = [
+      {
+        id: 'whiteboard-image',
+        type: 'wb_draw_image',
+        src: 'gen_img_board',
+        x: 0,
+        y: 0,
+        width: 80,
+        height: 90,
+      },
+    ];
+
+    expect(sceneCarriesMediaReference(scene, 'gen_img_board')).toBe(true);
+    expect(sceneMediaPlaceholders(scene)).toEqual(new Set(['gen_img_board']));
+    expect(
+      rewriteSceneMediaReference(scene, { placeholderRef: 'gen_img_board', assetId: 'ast_board' }),
+    ).toBe(true);
+    expect(scene.actions[0]).toMatchObject({ src: 'ast_board' });
+    expect(sceneMediaPlaceholders(scene)).toEqual(new Set());
+    expect(
+      enumerateAssetManifest({ stage: {}, scenes: [scene] }).referenceCounts.get('ast_board'),
+    ).toBe(1);
+  });
+
   it('rewrites every slot that carries the placeholder', () => {
     const target = slide([
       imageElement('a', 'gen_img_1'),

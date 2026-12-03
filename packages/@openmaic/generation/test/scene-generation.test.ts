@@ -296,6 +296,152 @@ describe('scene generation primitives', () => {
     });
   });
 
+  it('plans optional slide whiteboard beats and preserves their narration order', async () => {
+    const actions = await generateSceneActions(slideOutline(), { elements: [] }, async (system) => {
+      expect(system).toContain('Decide whether this slide needs a whiteboard');
+      expect(system).toContain('wb_draw_latex');
+      expect(system).toContain('Use the whiteboard for a multi-step worked derivation');
+      return JSON.stringify([
+        { type: 'text', content: 'Start with the slide.' },
+        { type: 'action', name: 'wb_open', params: {} },
+        { type: 'action', name: 'wb_draw_latex', params: { latex: 'x+3=5', x: 60, y: 100 } },
+        { type: 'text', content: 'Subtract three from both sides.' },
+        { type: 'action', name: 'wb_draw_latex', params: { latex: 'x=2', x: 60, y: 240 } },
+        { type: 'text', content: 'The solution is two.' },
+        { type: 'action', name: 'discussion', params: { topic: 'Why is this valid?' } },
+      ]);
+    });
+
+    expect(actions.map(({ type }) => type)).toEqual([
+      'speech',
+      'wb_open',
+      'wb_clear',
+      'wb_draw_latex',
+      'speech',
+      'wb_draw_latex',
+      'speech',
+      'wb_close',
+      'discussion',
+    ]);
+  });
+
+  it('keeps slide narration and video playable when the model emits no usable board work', async () => {
+    const actions = await generateSceneActions(slideOutline(), { elements: [] }, async () =>
+      JSON.stringify([
+        { type: 'text', content: 'Watch this demonstration.' },
+        { type: 'action', name: 'wb_open', params: {} },
+        {
+          type: 'action',
+          name: 'wb_draw_chart',
+          params: { x: 60, y: 60, width: 200, height: 200, chartType: 'column', data: {} },
+        },
+        {
+          type: 'action',
+          name: 'wb_draw_shape',
+          params: { x: 60, y: 60, width: 100, height: 100, shape: 'hexagon' },
+        },
+        { type: 'action', name: 'play_video', params: { elementId: 'video-1' } },
+      ]),
+    );
+
+    expect(actions.map(({ type }) => type)).toEqual(['speech', 'play_video']);
+  });
+
+  it('schedules only approved slide and generated whiteboard images in narration order', async () => {
+    const actions = await generateSceneActions(
+      {
+        ...slideOutline(),
+        mediaGenerations: [
+          {
+            type: 'image',
+            elementId: 'gen_img_board',
+            prompt: 'Show the cross-section',
+            placement: 'whiteboard',
+          },
+        ],
+      },
+      {
+        elements: [
+          {
+            id: 'existing-diagram',
+            type: 'image',
+            src: 'ast_existing',
+            fixedRatio: true,
+            left: 10,
+            top: 10,
+            width: 400,
+            height: 200,
+            rotate: 0,
+          },
+        ],
+      },
+      async (system, user) => {
+        expect(system).toContain('wb_draw_image');
+        expect(user).toContain('gen_img_board');
+        const image = (src: string) => ({
+          type: 'action',
+          name: 'wb_draw_image',
+          params: { src, x: 40, y: 40, width: 300, height: 180 },
+        });
+        return JSON.stringify([
+          { type: 'text', content: 'Start.' },
+          image('existing-diagram'),
+          { type: 'text', content: 'Look closer.' },
+          image('https://example.invalid/invented.png'),
+          image('gen_img_board'),
+          { type: 'text', content: 'Compare both.' },
+        ]);
+      },
+    );
+    expect(actions.map(({ type }) => type)).toEqual([
+      'speech',
+      'wb_open',
+      'wb_clear',
+      'wb_draw_image',
+      'speech',
+      'wb_draw_image',
+      'speech',
+      'wb_close',
+    ]);
+    expect(actions.filter((action) => action.type === 'wb_draw_image')).toMatchObject([
+      { src: 'ast_existing' },
+      { src: 'gen_img_board' },
+    ]);
+  });
+
+  it('preserves a planned picture reveal when the narration model omits its image cue', async () => {
+    const actions = await generateSceneActions(
+      {
+        ...slideOutline(),
+        mediaGenerations: [
+          {
+            type: 'image',
+            elementId: 'gen_img_board',
+            prompt: 'Show the cross-section',
+            placement: 'whiteboard',
+          },
+        ],
+      },
+      { elements: [] },
+      async () =>
+        JSON.stringify([
+          { type: 'text', content: 'Introduce the slide.' },
+          { type: 'text', content: 'Explain the mechanism.' },
+          { type: 'action', name: 'discussion', params: { topic: 'What changes?' } },
+        ]),
+    );
+    expect(actions.map(({ type }) => type)).toEqual([
+      'speech',
+      'wb_open',
+      'wb_clear',
+      'wb_draw_image',
+      'speech',
+      'wb_close',
+      'discussion',
+    ]);
+    expect(actions[3]).toMatchObject({ src: 'gen_img_board' });
+  });
+
   it('runs one widget kind end-to-end through config extraction and actions', async () => {
     let calls = 0;
     const aiCall: AICallFn = async () => {

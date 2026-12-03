@@ -229,6 +229,7 @@ function actionDurationMs(action: Action, opts: ResolveTimelineOptions): number 
     }
     case 'wb_draw_shape':
     case 'wb_draw_chart':
+    case 'wb_draw_image':
     case 'wb_draw_latex':
     case 'wb_draw_line':
       return WB_DRAW_MS;
