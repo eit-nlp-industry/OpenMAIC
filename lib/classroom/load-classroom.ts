@@ -222,7 +222,9 @@ export async function runClassroomLoad<TMediaTasks = unknown>({
       persisted: { mode: settings.agentMode, selectedAgentIds: settings.selectedAgentIds },
       persistedIsUserSet: settings.agentSelectionIsUserSet,
       persistedPresetChoice: settings.presetAgentChoice,
-      generatedAgentIds: rosterNow.map((config) => config.id),
+      generatedAgentIds: rosterNow
+        .filter((config) => config.role === 'teacher' || config.role === 'assistant')
+        .map((config) => config.id),
       stageAgentIds: stageNow?.agentIds,
       isPresetAgent: (id) => {
         const agent = getAgent(id);

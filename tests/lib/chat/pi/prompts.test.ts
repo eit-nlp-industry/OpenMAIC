@@ -210,25 +210,27 @@ describe('Pi director prompt closure routing', () => {
     expect(prompt).toContain('sceneId=scene-2');
     expect(prompt).toContain('reflective roofs reduce absorbed heat');
     expect(prompt).toContain('preserve its sceneId, revision, and source provenance');
+    expect(prompt).toContain('at or under 200 Chinese characters');
+    expect(prompt).toContain('This is a ceiling, not a target');
+    expect(prompt).toContain('A speech-only answer to that request is incomplete');
+    expect(prompt).toContain('a spoken line, then the actions for that line');
+    expect(prompt).toContain('wb_draw_text is silent writing on the board');
+    expect(prompt).toContain('Do not print action objects as speech');
+    expect(prompt).toContain('interleave each spoken line with the actions for that line');
+    expect(prompt).not.toContain('70 Chinese characters');
   });
 
-  it.each([
-    ['teacher', 70],
-    ['assistant', 60],
-    ['student', 40],
-  ] as const)(
-    'keeps the existing %s total speech limit alongside read-aloud and learner-language rules',
-    (role, limit) => {
-      const body = makeBody();
-      body.storeState.stage!.languageDirective = 'Deliver the course in English.';
-      const prompt = buildNativeChildPrompt(body, { ...agents[0], role }, [], ['read']);
-      expect(prompt).toContain(`TOTAL visible speech around ${limit} Chinese characters`);
-      expect(prompt).toContain('including text before a tool call');
-      expect(prompt).toContain("learner's language takes precedence over the course language");
-      expect(prompt).toContain('internal IDs, tool names');
-      expect(prompt).not.toContain('Start with one short, substantive answer');
-    },
-  );
+  it('asks the assistant to stay under 200 spoken characters without padding', () => {
+    const body = makeBody();
+    body.storeState.stage!.languageDirective = 'Deliver the course in English.';
+    const prompt = buildNativeChildPrompt(body, { ...agents[0], role: 'assistant' }, [], ['read']);
+    expect(prompt).toContain('at or under 200 Chinese characters');
+    expect(prompt).toContain('ceiling, not a target');
+    expect(prompt).toContain('including text before a tool call');
+    expect(prompt).toContain("learner's language takes precedence over the course language");
+    expect(prompt).toContain('internal IDs, tool names');
+    expect(prompt).not.toContain('Start with one short, substantive answer');
+  });
 
   it('keeps the Native prompt tool-native and evidence-bound', () => {
     const system = buildNativeChildPrompt(makeBody(), agents[0], [], ['spotlight']);
@@ -345,6 +347,7 @@ describe('Pi director prompt closure routing', () => {
   it('routes satisfied acknowledgments and back-to-lesson intent to close_session', () => {
     const prompt = buildDirectorPrompt(makeBody(), agents);
 
+    expect(prompt).toContain('Judge by meaning, not by an exact phrase list');
     expect(prompt).toContain('low-intent finishers as closure');
     expect(prompt).toContain('我知道了');
     expect(prompt).toContain('明白了');
@@ -388,8 +391,9 @@ describe('Pi child prompt structured output', () => {
     expect(prompt).toContain('{"type":"action","name":"action_name","params":{}}');
     expect(prompt).toContain('- spotlight:');
     expect(prompt).toContain('- wb_open:');
-    expect(prompt).toContain('If you emit a whiteboard action');
-    expect(prompt).toContain('MUST also include a text item explaining the key point');
+    expect(prompt).toContain('When a step needs both words and a picture, put that spoken line immediately before the actions for that step');
+    expect(prompt).toContain('Text written on the whiteboard is silent');
+    expect(prompt).not.toContain('70 Chinese characters');
     expect(prompt).not.toContain('Use at most one action tool');
     expect(prompt).not.toContain('call one of your available action tools');
   });
@@ -593,6 +597,8 @@ describe('Pi child prompt structured output', () => {
     expect(prompt).toContain('y=40..523');
     expect(prompt).toContain('left concept, right mechanism, bottom summary');
     expect(prompt).toContain('at least 24px between elements');
+    expect(prompt).toContain('A column of repeated cells shares one left edge and one width');
+    expect(prompt).toContain('centered on that column');
     expect(prompt).toContain('Do not wait for the user to explicitly say "draw a diagram"');
     expect(prompt).toContain(
       'mechanism, cause/effect, process, comparison, or derivation questions',
@@ -601,6 +607,7 @@ describe('Pi child prompt structured output', () => {
     expect(prompt).toContain('Drawing is not the goal; better understanding is the goal');
     expect(prompt).toContain('If the visual would not add information beyond one clear sentence');
     expect(prompt).toContain('simple factual Q&A');
+    expect(prompt).toContain('Speech alone does not satisfy it');
     expect(prompt).toContain('short definitions');
     expect(prompt).toContain('without gratuitous drawing');
     expect(prompt).toContain('mechanism/causal -> wb_draw_shape + wb_draw_line');
@@ -620,17 +627,18 @@ describe('Pi child prompt structured output', () => {
     );
 
     expect(prompt).toContain('Why does a zipper close when the slider moves?');
+    expect(prompt).toContain('three equal-width rectangles in one column');
     expect(prompt).toContain('teeth interlock');
     expect(prompt).toContain('How does a package move from checkout to delivery?');
     expect(prompt).toContain('process steps with arrows');
     expect(prompt).toContain('What color do you get by mixing red and white?');
     expect(prompt).toContain('no whiteboard');
     expect(prompt).toContain('Define a peninsula in one sentence');
-    expect(prompt).toContain('Slide already adequately covers the relevant diagram');
+    expect(prompt).toContain("An element's own text already states the point");
     expect(prompt).toContain('uses spotlight or laser');
-    expect(prompt).toContain('do not open the whiteboard or redraw the same thing');
-    expect(prompt).toContain('Slide only has a related keyword');
-    expect(prompt).toContain('draw a concise whiteboard sketch instead');
+    expect(prompt).toContain('do not redraw it');
+    expect(prompt).toContain('The slide only has a related keyword');
+    expect(prompt).toContain('draw a concise whiteboard sketch');
     expect(prompt).toContain('Compare renting and buying a textbook');
     expect(prompt).toContain('Derive rectangle perimeter from length and width');
   });
@@ -645,15 +653,11 @@ describe('Pi child prompt structured output', () => {
     );
 
     expect(prompt).toContain('Slide priority override');
-    expect(prompt).toContain('already adequately answers or covers');
-    expect(prompt).toContain('instead of opening or redrawing on the whiteboard');
-    expect(prompt).toContain(
-      'This override applies even when the user asks a mechanism/process/comparison/derivation question',
-    );
-    expect(prompt).toContain('If the slide is only partially related');
-    expect(prompt).toContain('does not answer the requested mechanism');
-    expect(prompt).toContain('add a concise whiteboard sketch instead');
-    expect(prompt).toContain('diagram, term, formula, table, summary, or process step');
+    expect(prompt).toContain("element's own listed text already states the point");
+    expect(prompt).toContain('Copy elementId from the read_scene list');
+    expect(prompt).toContain('A title, a related keyword');
+    expect(prompt).toContain('draw one concise whiteboard sketch instead');
+    expect(prompt).toContain('Spotlight/laser are teacher-only visual actions');
   });
 
   it('keeps spotlight and laser guidance teacher-only', () => {
@@ -666,8 +670,9 @@ describe('Pi child prompt structured output', () => {
     );
 
     expect(prompt).toContain('Smart Visual Teaching');
-    expect(prompt).toContain('If you cannot use spotlight/laser');
-    expect(prompt).toContain('use only your available actions');
+    expect(prompt).toContain('Answer in speech only');
+    expect(prompt).toContain('Do not open, draw, edit, or clear the whiteboard');
+    expect(prompt).not.toContain('Speech alone does not satisfy it');
     expect(prompt).not.toContain('Slide priority:');
     expect(prompt).not.toContain('Spotlight/laser are teacher-only visual actions');
   });
@@ -697,8 +702,8 @@ describe('Pi child prompt structured output', () => {
     expect(prompt).toContain('Do not take the first substantive explanation');
     expect(prompt).toContain('summarize the whole lesson');
     expect(prompt).toContain('student-to-student self-chat');
-    expect(prompt).toContain('around 40 Chinese characters');
-    expect(prompt).toContain('If your response is as long as the teacher response, it is wrong');
+    expect(prompt).toContain('There is no fixed sentence count and no character total');
+    expect(prompt).not.toContain('40 Chinese characters');
   });
 });
 
@@ -978,6 +983,42 @@ describe('Pi history keeps the human turn distinct from agent turns (#511)', () 
     expect(historyText(history[2])).toBe(challenge);
     expect(buildUserPrompt(makeBody({ messages }))).toContain(`Latest user message: ${challenge}`);
   });
+});
+
+it('limits a direct @ to that one agent', () => {
+  const assistant = buildDirectorPrompt(
+    makeBody({
+      config: {
+        agentIds: ['assistant-1'],
+        agentConfigs: agents,
+        sessionType: 'qa',
+        addressedAgentId: 'assistant-1',
+      },
+    }),
+    agents,
+  );
+  expect(assistant).toContain('Call only that agent, exactly once');
+  expect(assistant).toContain('The teacher must not speak');
+  expect(assistant).not.toContain('should usually speak first');
+
+  const teacher = buildDirectorPrompt(
+    makeBody({
+      config: {
+        agentIds: ['default-1'],
+        agentConfigs: agents,
+        sessionType: 'qa',
+        addressedAgentId: 'default-1',
+      },
+    }),
+    agents,
+  );
+  expect(teacher).toContain('Only the teacher speaks.');
+  expect(teacher).toContain('Judge the latest user message by meaning, not by an exact phrase');
+  expect(teacher).toContain('do not assign a turn to anyone');
+  expect(teacher).toContain('endReason user_done');
+  expect(teacher).toContain('require the visuals the explanation needs plus the speech that makes them clear');
+  expect(teacher).toContain('Do not ask for a speech-only answer');
+  expect(teacher).not.toContain('After that one answer, call cue_user. Do not open');
 });
 
 it('only claims hidden board tools are available when a board service exists', () => {

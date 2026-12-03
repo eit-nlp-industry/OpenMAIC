@@ -291,7 +291,7 @@ export const useSettingsStore = create<SettingsState>()(
       playbackSpeed: 1,
 
       // Agents
-      selectedAgentIds: ['default-1', 'default-2', 'default-3'],
+      selectedAgentIds: ['default-1', 'default-2'],
       agentMode: 'auto' as const,
       autoAgentCount: 3,
       agentVoiceOverrides: {},

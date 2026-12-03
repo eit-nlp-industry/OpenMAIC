@@ -168,15 +168,14 @@ describe('set_roster', () => {
             delivery: 'calm',
           },
         },
-        { name: 'Sam', role: 'student', persona: 'Curious.' },
-        { name: 'Ada', role: 'student', persona: 'Diligent.' },
+        { name: 'Sam', role: 'assistant', persona: 'Curious.' },
       ],
     });
 
     expect(result.isError).toBeUndefined();
     const doc = await store.loadDocument('stage-test');
     const roster = doc?.stage?.generatedAgentConfigs;
-    expect(roster).toHaveLength(3);
+    expect(roster).toHaveLength(2);
     expect(roster?.[0]).toMatchObject({ id: 'named-teacher', name: 'Prof. Lin', role: 'teacher' });
     expect(roster?.[1]?.id).toMatch(/^gen-[A-Za-z0-9_-]{8}$/);
     expect(roster?.[0]?.voiceDesign).toEqual({
@@ -209,7 +208,7 @@ describe('set_roster', () => {
         },
         {
           name: '小雨',
-          role: 'student',
+          role: 'assistant',
           persona: '好奇爱问。',
           voiceDesign: {
             identity: '年轻女性学生',
@@ -218,7 +217,6 @@ describe('set_roster', () => {
             delivery: '活泼认真',
           },
         },
-        { name: '阿杰', role: 'student', persona: '认真听讲。' },
       ],
     });
 
@@ -248,7 +246,7 @@ describe('set_roster', () => {
     const setRoster = buildTools().find((tool) => tool.name === 'set_roster');
     expect(setRoster).toBeDefined();
     const teacher = { name: '林老师', role: 'teacher', persona: '耐心引导，从已知出发。' };
-    const student = { name: '小雨', role: 'student', persona: '好奇爱问。' };
+    const student = { name: '小雨', role: 'assistant', persona: '好奇爱问。' };
     const voiceDesign = {
       identity: '年轻女性学生',
       texture: '清亮轻快',
@@ -302,9 +300,9 @@ describe('set_roster', () => {
     const result = await runTool(store, 'set_roster', {
       stageId: 'stage-test',
       agents: [
-        { name: 'A', role: 'student', persona: 'a' },
-        { name: 'B', role: 'student', persona: 'b' },
-        { name: 'C', role: 'student', persona: 'c' },
+        { name: 'A', role: 'assistant', persona: 'a' },
+        { name: 'B', role: 'assistant', persona: 'b' },
+        { name: 'C', role: 'assistant', persona: 'c' },
       ],
     });
     expect(result.isError).toBe(true);
@@ -317,7 +315,7 @@ describe('set_roster', () => {
       stageId: 'stage-missing',
       agents: [
         { name: 'T', role: 'teacher', persona: 't' },
-        { name: 'S', role: 'student', persona: 's' },
+        { name: 'S', role: 'assistant', persona: 's' },
       ],
     });
     expect(result.isError).toBe(true);
@@ -336,7 +334,7 @@ describe('set_roster', () => {
           persona: 'Explains supervised learning from first principles.',
           voice: 'qwen-tts::enda',
         },
-        { name: 'Leo', role: 'student', persona: 'Asks basic questions.' },
+        { name: 'Leo', role: 'assistant', persona: 'Asks basic questions.' },
       ],
     });
 
@@ -358,7 +356,7 @@ describe('set_roster', () => {
           persona: 'Explains supervised learning from first principles.',
           voice: 'doubao-tts::zh_female_vv_uranus_bigtts',
         },
-        { name: 'Leo', role: 'student', persona: 'Asks basic questions.' },
+        { name: 'Leo', role: 'assistant', persona: 'Asks basic questions.' },
       ],
     });
 
@@ -396,7 +394,7 @@ describe('set_roster', () => {
             persona: 'Explains supervised learning from first principles.',
             voice: 'qwen-tts::enda',
           },
-          { name: 'Leo', role: 'student', persona: 'Asks basic questions.' },
+          { name: 'Leo', role: 'assistant', persona: 'Asks basic questions.' },
         ],
       },
       { registeredVoices },
@@ -415,7 +413,7 @@ describe('set_roster', () => {
       stageId: 'stage-test',
       agents: [
         { name: 'Prof. Lin', role: 'teacher', persona: 'Mentor.' },
-        { name: 'Sam', role: 'student', persona: 'Curious.' },
+        { name: 'Sam', role: 'assistant', persona: 'Curious.' },
       ],
     });
 
@@ -437,7 +435,7 @@ describe('set_roster', () => {
           persona: 'p',
           voice: 'some-other-provider::enda',
         },
-        { name: 'Student', role: 'student', persona: 'p' },
+        { name: 'Student', role: 'assistant', persona: 'p' },
       ],
     });
 
@@ -464,7 +462,7 @@ describe('set_roster', () => {
           persona: 'p',
           voice: 'qwen-tts::enda',
         },
-        { name: 'Student', role: 'student', persona: 'p' },
+        { name: 'Student', role: 'assistant', persona: 'p' },
       ],
     });
 
@@ -482,7 +480,7 @@ describe('set_roster', () => {
         { name: '林老师', role: 'teacher', persona: '耐心引导。' },
         {
           name: '小雨',
-          role: 'student',
+          role: 'assistant',
           persona: '好奇爱问。',
           voice: 'openai-tts::nova',
           voiceDesign: {
@@ -516,7 +514,7 @@ describe('set_roster', () => {
         { name: '林老师', role: 'teacher', persona: '耐心引导。' },
         {
           name: '小雨',
-          role: 'student',
+          role: 'assistant',
           persona: '好奇爱问。',
           voice: 'openai-tts::alloy',
           voiceDesign: femaleDesign,
@@ -537,7 +535,7 @@ describe('set_roster', () => {
           { name: '林老师', role: 'teacher', persona: '耐心引导。' },
           {
             name: '小雨',
-            role: 'student',
+            role: 'assistant',
             persona: '好奇爱问。',
             voice: 'openai-tts::session-voice',
             voiceDesign: femaleDesign,
@@ -562,7 +560,7 @@ describe('set_roster', () => {
           persona: '耐心引导。',
           voice: 'openai-tts::echo',
         },
-        { name: '小雨', role: 'student', persona: '好奇爱问。' },
+        { name: '小雨', role: 'assistant', persona: '好奇爱问。' },
       ],
     });
     expect(noDesignGender.isError).toBeUndefined();
@@ -672,7 +670,7 @@ describe('roster abort handling', () => {
     await expect(
       set.execute(
         'call-1',
-        { stageId: 'stage-test', agents: [llmAgent({}), llmAgent({ role: 'student' })] } as never,
+        { stageId: 'stage-test', agents: [llmAgent({}), llmAgent({ role: 'assistant' })] } as never,
         controller.signal,
       ),
     ).rejects.toThrow('aborted');
@@ -698,7 +696,7 @@ describe('roster owner gate (reference semantics)', () => {
 
     const result = (await set.execute('call-1', {
       stageId: 'stage-foreign',
-      agents: [llmAgent({}), llmAgent({ role: 'student' })],
+      agents: [llmAgent({}), llmAgent({ role: 'assistant' })],
     } as never)) as ToolResultShape;
     expect(result).toMatchObject({
       isError: true,
@@ -783,7 +781,7 @@ it('shares a successful account lookup only within its runner and binds newly re
     stageId: 'stage-test',
     agents: [
       llmAgent({ voice: 'minimax-tts::remote-voice' }),
-      llmAgent({ name: 'Student', role: 'student', voice: 'minimax-tts::session-voice' }),
+      llmAgent({ name: 'Student', role: 'assistant', voice: 'minimax-tts::session-voice' }),
     ],
   } as never);
   const agents = (await store.loadDocument('stage-test'))?.stage.generatedAgentConfigs;
@@ -833,7 +831,7 @@ it.each(['openai-tts'])(
             persona: 'Patient teacher.',
             voice: `${providerId}::vivian`,
           },
-          { name: 'Student', role: 'student', persona: 'Curious learner.' },
+          { name: 'Student', role: 'assistant', persona: 'Curious learner.' },
         ],
       },
       { ttsConnection },
@@ -863,7 +861,7 @@ it('keeps excluded configured Qwen voices out of roster tools while allowing reg
     stageId: 'stage-test',
     agents: [
       { name: 'Teacher', role: 'teacher', persona: 'Patient teacher.', voice },
-      { name: 'Student', role: 'student', persona: 'Curious learner.' },
+      { name: 'Student', role: 'assistant', persona: 'Curious learner.' },
     ],
   });
   const rejected = await runTool(store, 'set_roster', roster('qwen-tts::vivian'), {

@@ -29,7 +29,7 @@ export interface RestoredAgentSelection {
  * classroom loads are NOT user choices and must never be re-read as one.
  *
  * The fallback: auto with all generated agents when the stage has them, else
- * the stage's preset agents, else the default trio.
+ * the stage's preset agents, else the teacher and the teaching assistant.
  */
 export function restoreAgentSelection(params: {
   persisted: AgentSelection;
@@ -71,7 +71,8 @@ export function restoreAgentSelection(params: {
   return {
     selection: {
       mode: 'preset',
-      selectedAgentIds: cleanIds.length > 0 ? cleanIds : ['default-1', 'default-2', 'default-3'],
+      selectedAgentIds:
+        cleanIds.length > 0 ? cleanIds : ['default-1', 'default-2'],
     },
     isUserSet: false,
   };

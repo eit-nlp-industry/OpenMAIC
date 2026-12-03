@@ -124,6 +124,8 @@ export interface SessionConfig {
   agentIds: string[];
   triggerAgentId?: string; // For discussion: first agent to speak
   defaultAgentId?: string; // For QA: the responding agent
+  /** The one agent the learner addressed with `@`. Only that agent may answer. */
+  addressedAgentId?: string;
 }
 
 /**
@@ -385,6 +387,8 @@ export interface StatelessChatRequest {
     discussionPrompt?: string;
     /** Which agent should speak first in a discussion */
     triggerAgentId?: string;
+    /** The one agent the learner addressed with `@`. Only that agent may answer. */
+    addressedAgentId?: string;
     /** Full agent configs for generated (non-default) agents that aren't in the server-side registry */
     agentConfigs?: Array<{
       id: string;

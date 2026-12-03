@@ -79,6 +79,7 @@ export interface ChatAreaRef {
   endActiveSession: (options?: EndSessionOptions) => Promise<void>;
   stopActiveSession: () => Promise<void>;
   continueActiveSoftClosingSession: () => boolean;
+  confirmSoftClosingSession: (sessionId: string) => Promise<void>;
   softPauseActiveSession: () => Promise<void>;
   resumeActiveSession: () => Promise<void>;
   sendMessage: (content: string, options?: ChatMessageSendOptions) => Promise<void>;
@@ -273,6 +274,14 @@ export const ChatArea = forwardRef<ChatAreaRef, ChatAreaProps>(
       return softClosing ? continueSoftClosingSession(softClosing.id) : false;
     }, [chatSessions, continueSoftClosingSession]);
 
+    const confirmSoftClosingById = useCallback(
+      async (sessionId: string) => {
+        const payload = await confirmSoftClosingSession(sessionId);
+        if (payload) onStopSession?.(payload);
+      },
+      [confirmSoftClosingSession, onStopSession],
+    );
+
     const switchToTab = useCallback(
       (tab: 'lecture' | 'chat', { followLatest = false }: { followLatest?: boolean } = {}) => {
         if (mobile && tab === 'chat' && followLatest) {
@@ -293,6 +302,7 @@ export const ChatArea = forwardRef<ChatAreaRef, ChatAreaProps>(
       endActiveSession,
       stopActiveSession: handleStopActiveSession,
       continueActiveSoftClosingSession: handleContinueActiveSoftClosingSession,
+      confirmSoftClosingSession: confirmSoftClosingById,
       softPauseActiveSession,
       resumeActiveSession,
       sendMessage,

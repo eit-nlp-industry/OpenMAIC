@@ -16,6 +16,7 @@ import { AvatarDisplay } from '@/components/ui/avatar-display';
 import type { ChatAreaRef, SpeechSource } from '@/components/chat/chat-area';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { useI18n } from '@/lib/hooks/use-i18n';
+import { MentionMenu } from '@/components/roundtable/mention-menu';
 import type { Participant } from '@/lib/types/roundtable';
 
 /** Touch presentation of Roundtable's existing state and callbacks, with no engine. */
@@ -134,6 +135,7 @@ export function MobileRoundtable({
         onSend();
       }}
     >
+      <MentionMenu value={input} onChange={onInput} />
       <textarea
         hidden={voiceActive}
         rows={1}

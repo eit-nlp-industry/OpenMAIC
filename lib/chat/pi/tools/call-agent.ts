@@ -30,6 +30,7 @@ import type { DirectorSceneEvidenceMetadata } from './read-scene';
 import { buildNativeWebSearchTool, type NativeWebSearchConfig } from './web-search';
 import type { ClassroomFetchUrlOptions } from '@/lib/server/agent-runtime/fetch-url';
 import type { ParsedAction, StatelessChatRequest } from '@/lib/types/chat';
+import { layoutWhiteboardActions } from '@/lib/whiteboard/layout';
 import {
   buildChildPrompt,
   buildChildTurnPrompt,
@@ -509,6 +510,23 @@ async function executeParsedAction(
   }
 }
 
+async function flushDeferredDraws(opts: {
+  deferDraws?: ParsedAction[];
+  body: StatelessChatRequest;
+  toolsByName: Map<string, ChildActionTool>;
+  warn: (warning: ActionWarning) => void;
+  signal: AbortSignal;
+}): Promise<void> {
+  const pending = opts.deferDraws;
+  if (!pending?.length) return;
+  const laidOut = layoutWhiteboardActions(pending);
+  pending.length = 0;
+  for (const action of laidOut) {
+    opts.signal.throwIfAborted();
+    await executeParsedAction(action, opts.body, opts.toolsByName, opts.warn);
+  }
+}
+
 async function processParseResult(opts: {
   result: ParseResult;
   messageId: string;
@@ -518,6 +536,8 @@ async function processParseResult(opts: {
   appendText: (content: string) => void;
   warn: (warning: ActionWarning) => void;
   signal: AbortSignal;
+  /** Draw actions are held until the turn's sketch is complete, then laid out together. */
+  deferDraws?: ParsedAction[];
 }): Promise<void> {
   opts.signal.throwIfAborted();
   let emittedOrderedTextCount = 0;
@@ -526,6 +546,8 @@ async function processParseResult(opts: {
     if (entry.type === 'text') {
       const content = opts.result.textChunks[entry.index];
       if (!content) continue;
+      // A sentence placed after the sketch is the tail. Draw first, then say it.
+      await flushDeferredDraws(opts);
       // Text here already came out of the structured parser (extracted from a
       // `"content"` field) or finalizeParser (which suppresses residue itself),
       // so it is trusted speech. Do NOT re-run the residue classifier over it —
@@ -542,11 +564,17 @@ async function processParseResult(opts: {
 
     const action = opts.result.actions[entry.index];
     if (!action) continue;
+    if (opts.deferDraws && action.actionName.startsWith('wb_') && action.actionName !== 'wb_open') {
+      opts.deferDraws.push(action);
+      continue;
+    }
+    await flushDeferredDraws(opts);
     await executeParsedAction(action, opts.body, opts.toolsByName, opts.warn);
   }
 
   for (let i = emittedOrderedTextCount; i < opts.result.textChunks.length; i += 1) {
     opts.signal.throwIfAborted();
+    await flushDeferredDraws(opts);
     const content = opts.result.textChunks[i];
     if (!content) continue;
     await emitTextDelta({
@@ -955,6 +983,7 @@ export function buildCallAgentTool(opts: {
         const abortChild = () => child.abort();
         childAbort.signal.addEventListener('abort', abortChild, { once: true });
         const parserState = createParserState();
+        const deferredDraws: ParsedAction[] = [];
         const unsubscribe = child.subscribe(async (event) => {
           const delta = getAssistantTextDelta(event);
           if (!delta) return;
@@ -971,6 +1000,7 @@ export function buildCallAgentTool(opts: {
               text += content;
             },
             warn,
+            deferDraws: deferredDraws,
           });
         });
 
@@ -1058,7 +1088,13 @@ export function buildCallAgentTool(opts: {
               text += content;
             },
             warn,
+            deferDraws: deferredDraws,
           });
+          for (const action of layoutWhiteboardActions(deferredDraws)) {
+            childAbort.signal.throwIfAborted();
+            await executeParsedAction(action, opts.body, childToolsByName, warn);
+          }
+          deferredDraws.length = 0;
 
           const emittedText = text.trim();
           const fallbackText = sawStructuredOutput

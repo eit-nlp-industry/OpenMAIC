@@ -1052,8 +1052,16 @@ const useStageStoreBase = create<StageState>()((set, get) => ({
     // user-set preset selection steps aside for the course's own roster and
     // is kept for when no roster applies.
     const settings = useSettingsStore.getState();
-    const nextRosterIds = configs.map((a) => a.id);
-    if (nextRosterIds.length === 0 && settings.presetAgentChoice.length > 0) {
+    const staffIds = configs
+      .filter((agent) => agent.role === 'teacher' || agent.role === 'assistant')
+      .map((agent) => agent.id);
+    const nextRosterIds =
+      configs.length === 0
+        ? []
+        : staffIds.length > 0
+          ? staffIds
+          : ['default-1', 'default-2'];
+    if (configs.length === 0 && settings.presetAgentChoice.length > 0) {
       // The roster the kept choice stepped aside for is gone: same as loading
       // a course without a roster.
       settings.setAgentMode('preset');
@@ -1075,7 +1083,11 @@ const useStageStoreBase = create<StageState>()((set, get) => ({
       // was "everyone", not "this exact subset" — keep tracking the roster
       // wholesale (newcomers included). A genuine subset is only narrowed:
       // departed agents are dropped, newcomers are never auto-selected.
-      const previousRosterIds = new Set((stage.generatedAgentConfigs ?? []).map((a) => a.id));
+      const previousRosterIds = new Set(
+        (stage.generatedAgentConfigs ?? [])
+          .filter((agent) => agent.role === 'teacher' || agent.role === 'assistant')
+          .map((agent) => agent.id),
+      );
       const selectionWasFullRoster =
         settings.selectedAgentIds.length > 0 &&
         settings.selectedAgentIds.length === previousRosterIds.size &&

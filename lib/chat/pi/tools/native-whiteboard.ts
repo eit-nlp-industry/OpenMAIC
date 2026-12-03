@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto';
 import katex from 'katex';
 import { safeKatexOptions } from '@openmaic/dsl';
 import { INPUT_PATH_LIMITS, validateShapeGeometry } from '@openmaic/geometry';
+import { fitWhiteboardTextBox } from '@/lib/whiteboard/layout';
 
 import type { AgentConfig } from '@/lib/orchestration/registry/types';
 import {
@@ -848,18 +849,31 @@ export function buildNativeWhiteboardTools(opts: NativeWhiteboardToolOptions): A
             args,
             DRAW_TEXT_KEYS,
           ),
-        createElement: (params, invocationDigest): PPTTextElement => ({
-          id: `native-wb-element:${invocationDigest}`,
-          type: 'text',
-          left: params.x,
-          top: params.y,
-          width: params.width ?? 400,
-          height: params.height ?? 100,
-          rotate: 0,
-          content: paragraphHtml(params.content, params.fontSize ?? 18),
-          defaultFontName: 'Microsoft YaHei',
-          defaultColor: params.color ?? '#333333',
-        }),
+        createElement: (params, invocationDigest): PPTTextElement => {
+          const fontSize = params.fontSize ?? 18;
+          const fitted = fitWhiteboardTextBox(
+            {
+              x: params.x,
+              y: params.y,
+              width: params.width ?? 400,
+              height: params.height ?? 100,
+            },
+            params.content,
+            fontSize,
+          );
+          return {
+            id: `native-wb-element:${invocationDigest}`,
+            type: 'text',
+            left: fitted.x,
+            top: fitted.y,
+            width: fitted.width,
+            height: fitted.height,
+            rotate: 0,
+            content: paragraphHtml(params.content, fontSize),
+            defaultFontName: 'Microsoft YaHei',
+            defaultColor: params.color ?? '#333333',
+          };
+        },
       }),
     );
   }

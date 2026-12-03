@@ -87,7 +87,9 @@ export function AgentSettings({
             </div>
 
             <div className="space-y-2 border rounded-lg p-2 bg-muted/30">
-              {agents.map((agent) => (
+              {agents
+                .filter((agent) => agent.role === 'teacher' || agent.role === 'assistant')
+                .map((agent) => (
                 <div
                   key={agent.id}
                   className={cn(

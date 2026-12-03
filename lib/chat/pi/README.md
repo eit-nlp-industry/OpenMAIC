@@ -75,9 +75,7 @@ followed the guidance.
 
 Native visible text, including text before tools, is spoken to the learner.
 The prompt asks for teaching content without tool narration and follows the
-learner's language. Existing `buildLengthGuidelines` remains unchanged (teacher
-70, assistant 60, student 40 Chinese characters, with the existing sentence
-guidance). The skill contains teaching organization and diagram semantics, not
+learner's language. `buildLengthGuidelines` caps the teacher and the assistant at 200 spoken Chinese characters. That is a ceiling, not a quota. The skill contains teaching organization and diagram semantics, not
 a script or a playback synchronization guarantee.
 
 ## Reading web pages

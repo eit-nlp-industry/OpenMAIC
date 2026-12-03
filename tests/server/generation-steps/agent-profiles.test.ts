@@ -34,7 +34,7 @@ const classroom = [
   { name: 'Ms. Lee', role: 'teacher', persona: 'Calm.', avatar: '/a.png', color: '#111' },
   {
     name: 'Sam',
-    role: 'student',
+    role: 'assistant',
     persona: 'Curious.',
     voice: 'tts-a::v1',
     voiceDesign: { identity: 'young boy', texture: 'bright', delivery: 'quick' },
@@ -65,9 +65,9 @@ describe('agent profiles step', () => {
       voiceConfig: { providerId: 'tts-a', modelId: 'm2', voiceId: 'v2' },
     });
     expect(agents[1]).toMatchObject({
-      role: 'student',
+      role: 'assistant',
       avatar: '/b.png',
-      priority: 5,
+      priority: 7,
       voiceConfig: { providerId: 'tts-a', voiceId: 'v1' },
       voiceDesign: { identity: 'young boy', texture: 'bright', delivery: 'quick' },
     });

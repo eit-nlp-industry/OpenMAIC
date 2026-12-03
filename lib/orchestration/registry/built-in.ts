@@ -177,6 +177,18 @@ export function getBuiltInAgent(id: string): AgentConfig | undefined {
  */
 export const BUILT_IN_AGENT_ID_PREFIX = 'default-';
 
+/**
+ * Preset agents used before anyone chooses a roster: the teacher and the
+ * teaching assistant. Student built-ins stay in the catalogue so an older
+ * course can still resolve them, but they are not selected.
+ */
+export const DEFAULT_PRESET_AGENT_IDS = ['default-1', 'default-2'] as const;
+
+/** The teacher and the teaching assistant. Other roles stay out of the class. */
+export function isTeachingStaffRole(role: string): boolean {
+  return role === 'teacher' || role === 'assistant';
+}
+
 export function isBuiltInAgentId(id: string): boolean {
   return id.startsWith(BUILT_IN_AGENT_ID_PREFIX);
 }

@@ -45,7 +45,7 @@ export interface AgentProfilesInput {
 }
 
 /** The model's answer could not be read, or did not make a valid classroom. */
-type AgentProfilesRefusal = 'unparseable' | 'too-few-agents' | 'teacher-count';
+type AgentProfilesRefusal = 'unparseable' | 'too-few-agents' | 'teacher-count' | 'assistant-count';
 
 type AdvertisedVoice = NonNullable<AgentProfilesInput['availableVoices']>[number];
 
@@ -174,7 +174,7 @@ export async function generateAgentProfiles(
     ? resolveNarratorVoice(narratorVoice, availableVoices)
     : undefined;
 
-  const systemPrompt = `You are an expert instructional designer. Generate agent profiles for a multi-agent classroom simulation. Decide the appropriate number of agents (typically 3-5) based on the course content and complexity. Return ONLY valid JSON, no markdown or explanation.`;
+  const systemPrompt = `You are an expert instructional designer. Generate agent profiles for a classroom with exactly two agents: one teacher and one teaching assistant. Do not create student agents. Return ONLY valid JSON, no markdown or explanation.`;
 
   // Build voice list for prompt (if available)
   const binaryGenderListed = availableVoices?.some(
@@ -232,8 +232,8 @@ Course name: ${stageInfo.name}
 ${stageInfo.description ? `Course description: ${stageInfo.description}` : ''}
 ${sceneSummary ? `\nScene outlines:\n${sceneSummary}\n` : ''}
 Requirements:
-- Decide the appropriate number of agents based on the course content (typically 3-5)
-- Exactly 1 agent must have role "teacher", the rest can be "assistant" or "student"
+- Exactly 2 agents: one with role "teacher" and one with role "assistant"
+- Do not create agents with role "student" or any other role
 - Priority values: teacher=10 (highest), assistant=7, student=4-6
 - Each agent needs: name, role, persona (2-3 sentences describing personality and teaching/learning style)
 - Language directive for this course: ${languageDirective}
@@ -256,7 +256,7 @@ Return a JSON object with this exact structure:
   "agents": [
     {
       "name": "string",
-      "role": "teacher" | "assistant" | "student",
+      "role": "teacher" | "assistant",
       "persona": "string (2-3 sentences)",
       "voiceDesign": { "identity": "string", "gender": "male" | "female", "texture": "string", "delivery": "string" },
       "avatar": "string (from available list)",
@@ -323,6 +323,17 @@ Return a JSON object with this exact structure:
     throw new StepRefusal<AgentProfilesRefusal>(
       'teacher-count',
       `Expected exactly 1 teacher but LLM returned ${teacherCount}`,
+    );
+  }
+
+  const assistantCount = parsed.agents.filter((a) => a.role === 'assistant').length;
+  if (parsed.agents.length !== 2 || assistantCount !== 1) {
+    log.error(
+      `Expected exactly 1 assistant and no other roles, got ${parsed.agents.length} agents (${assistantCount} assistants)`,
+    );
+    throw new StepRefusal<AgentProfilesRefusal>(
+      'assistant-count',
+      `Expected exactly 1 teacher and 1 assistant but LLM returned ${parsed.agents.length} agents`,
     );
   }
 
