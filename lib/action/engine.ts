@@ -39,7 +39,7 @@ import type {
   WidgetAnnotationAction,
   WidgetRevealAction,
 } from '@/lib/types/action';
-import type { CodeLine, PPTVideoElement } from '@openmaic/dsl';
+import type { CodeLine, PPTElement, PPTVideoElement } from '@openmaic/dsl';
 import {
   resolveVideoMediaForElement,
   type VideoMediaTaskResolution,
@@ -184,6 +184,8 @@ export class ActionEngine {
   private stageStore: StageStore;
   private whiteboardAPI: ReturnType<typeof createWhiteboardAPI>;
   private playbackBoard: Whiteboard | null = null;
+  /** Live draws go to the runtime board once that board is what the learner sees. */
+  private writingRuntime = false;
   private audioPlayer: AudioPlayer | null;
   private effectTimer: ReturnType<typeof setTimeout> | null = null;
   private widgetMessageCallback: WidgetMessageCallback | null = null;
@@ -256,6 +258,21 @@ export class ActionEngine {
       if (error) throw new Error(error);
     }
 
+    const mirrorRuntime =
+      !this.playbackScope &&
+      this.authoritativeRuntime() !== null &&
+      action.type.startsWith('wb_') &&
+      action.type !== 'wb_open' &&
+      action.type !== 'wb_close';
+    if (mirrorRuntime) this.writingRuntime = true;
+    try {
+      await this.executeAction(action, options);
+    } finally {
+      this.writingRuntime = false;
+    }
+  }
+
+  private async executeAction(action: Action, options: ActionExecutionOptions): Promise<void> {
     // Auto-open whiteboard if a draw/clear/delete action is attempted while it's closed
     if (action.type.startsWith('wb_') && action.type !== 'wb_open' && action.type !== 'wb_close') {
       await this.ensureWhiteboardOpen(options);
@@ -494,6 +511,47 @@ export class ActionEngine {
 
   // ==================== Synchronous — Whiteboard ====================
 
+  /**
+   * The learner's visible board once a runtime whiteboard exists. Lecture
+   * playback keeps its own overlay and must not write that durable board.
+   */
+  private authoritativeRuntime(): { stageId: string; lastSeq: number } | null {
+    if (this.playbackScope) return null;
+    const stageId = this.stageStore.getState?.()?.stage?.id;
+    if (typeof stageId !== 'string' || stageId.length === 0) return null;
+    const projection = useCanvasStore.getState().runtimeWhiteboardProjection;
+    if (!projection || projection.stageId !== stageId || projection.lastSeq === null) return null;
+    return { stageId, lastSeq: projection.lastSeq };
+  }
+
+  private async commitRuntime(
+    operation: import('@/lib/whiteboard/runtime/types').WhiteboardRuntimeOperationV1,
+  ): Promise<void> {
+    const target = this.authoritativeRuntime();
+    if (!target) return;
+    const { commitLiveLegacyWhiteboardOperation } = await import(
+      '@/lib/whiteboard/runtime/live-legacy'
+    );
+    await commitLiveLegacyWhiteboardOperation(target, operation);
+  }
+
+  private async placeElement(
+    element: PPTElement,
+    options: ActionExecutionOptions,
+    waitMs: number,
+  ): Promise<void> {
+    if (this.writingRuntime) {
+      await this.commitRuntime({ kind: 'element_added', element });
+      if (!options.silent) await delay(waitMs);
+      return;
+    }
+
+    const wb = this.whiteboardAPI.get();
+    if (!wb.success || !wb.data) return;
+    this.whiteboardAPI.addElement(element, wb.data.id);
+    if (!options.silent) await delay(waitMs);
+  }
+
   /** Auto-open the whiteboard if it's not already open */
   private async ensureWhiteboardOpen(options: ActionExecutionOptions = {}): Promise<void> {
     if (!useCanvasStore.getState().whiteboardOpen) {
@@ -529,16 +587,13 @@ export class ActionEngine {
       );
     }
 
-    const wb = this.whiteboardAPI.get();
-    if (!wb.success || !wb.data) return;
-
     const fontSize = action.fontSize ?? 18;
     const align = (action as { align?: unknown }).align === 'center' ? 'text-align:center;' : '';
     if (!htmlContent.startsWith('<')) {
       htmlContent = `<p style="${align}font-size: ${fontSize}px;">${htmlContent}</p>`;
     }
 
-    this.whiteboardAPI.addElement(
+    await this.placeElement(
       {
         id: action.elementId || '',
         type: 'text',
@@ -550,29 +605,21 @@ export class ActionEngine {
         rotate: 0,
         defaultFontName: 'Microsoft YaHei',
         defaultColor: action.color ?? '#333333',
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      } as any,
-      wb.data.id,
+      },
+      options,
+      WB_DRAW_MS,
     );
-
-    if (!options.silent) {
-      // Wait for element fade-in animation
-      await delay(WB_DRAW_MS);
-    }
   }
 
   private async executeWbDrawShape(
     action: WbDrawShapeAction,
     options: ActionExecutionOptions = {},
   ): Promise<void> {
-    const wb = this.whiteboardAPI.get();
-    if (!wb.success || !wb.data) return;
-
-    this.whiteboardAPI.addElement(
+    await this.placeElement(
       {
         id: action.elementId || '',
         type: 'shape',
-        viewBox: [1000, 1000] as [number, number],
+        viewBox: [1000, 1000],
         path: SHAPE_PATHS[action.shape],
         left: action.x,
         top: action.y,
@@ -581,25 +628,17 @@ export class ActionEngine {
         rotate: 0,
         fill: action.fillColor ?? '#5b9bd5',
         fixedRatio: false,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      } as any,
-      wb.data.id,
+      },
+      options,
+      WB_DRAW_MS,
     );
-
-    if (!options.silent) {
-      // Wait for element fade-in animation
-      await delay(WB_DRAW_MS);
-    }
   }
 
   private async executeWbDrawChart(
     action: WbDrawChartAction,
     options: ActionExecutionOptions = {},
   ): Promise<void> {
-    const wb = this.whiteboardAPI.get();
-    if (!wb.success || !wb.data) return;
-
-    this.whiteboardAPI.addElement(
+    await this.placeElement(
       {
         id: action.elementId || '',
         type: 'chart',
@@ -611,22 +650,19 @@ export class ActionEngine {
         chartType: action.chartType,
         data: action.data,
         themeColors: action.themeColors ?? ['#5b9bd5', '#ed7d31', '#a5a5a5', '#ffc000', '#4472c4'],
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      } as any,
-      wb.data.id,
+      } as PPTElement,
+      options,
+      WB_DRAW_MS,
     );
-
-    if (!options.silent) await delay(WB_DRAW_MS);
   }
 
   private async executeWbDrawImage(
     action: WbDrawImageAction,
     options: ActionExecutionOptions = {},
   ): Promise<void> {
-    const board = this.whiteboardAPI.get();
-    if (!action.src || !board.success || !board.data) return;
+    if (!action.src) return;
 
-    this.whiteboardAPI.addElement(
+    await this.placeElement(
       {
         id: action.elementId || '',
         type: 'image',
@@ -638,21 +674,18 @@ export class ActionEngine {
         rotate: 0,
         fixedRatio: true,
       },
-      board.data.id,
+      options,
+      WB_DRAW_MS,
     );
-
-    if (!options.silent) await delay(WB_DRAW_MS);
   }
 
   private async executeWbDrawLatex(
     action: WbDrawLatexAction,
     options: ActionExecutionOptions = {},
   ): Promise<void> {
-    const wb = this.whiteboardAPI.get();
-    if (!wb.success || !wb.data) return;
-
+    let html: string;
     try {
-      const html = katex.renderToString(
+      html = katex.renderToString(
         action.latex,
         safeKatexOptions({
           throwOnError: false,
@@ -660,39 +693,34 @@ export class ActionEngine {
           output: 'html',
         }),
       );
-
-      this.whiteboardAPI.addElement(
-        {
-          id: action.elementId || '',
-          type: 'latex',
-          left: action.x,
-          top: action.y,
-          width: action.width ?? 400,
-          height: action.height ?? 80,
-          rotate: 0,
-          latex: action.latex,
-          html,
-          color: action.color ?? '#000000',
-          fixedRatio: true,
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        } as any,
-        wb.data.id,
-      );
     } catch (err) {
       log.warn(`Failed to render latex "${action.latex}":`, err);
       return;
     }
 
-    if (!options.silent) await delay(WB_DRAW_MS);
+    await this.placeElement(
+      {
+        id: action.elementId || '',
+        type: 'latex',
+        left: action.x,
+        top: action.y,
+        width: action.width ?? 400,
+        height: action.height ?? 80,
+        rotate: 0,
+        latex: action.latex,
+        html,
+        color: action.color ?? '#000000',
+        fixedRatio: true,
+      },
+      options,
+      WB_DRAW_MS,
+    );
   }
 
   private async executeWbDrawTable(
     action: WbDrawTableAction,
     options: ActionExecutionOptions = {},
   ): Promise<void> {
-    const wb = this.whiteboardAPI.get();
-    if (!wb.success || !wb.data) return;
-
     const rows = action.data.length;
     const cols = rows > 0 ? action.data[0].length : 0;
     if (rows === 0 || cols === 0) return;
@@ -711,7 +739,7 @@ export class ActionEngine {
       })),
     );
 
-    this.whiteboardAPI.addElement(
+    await this.placeElement(
       {
         id: action.elementId || '',
         type: 'table',
@@ -737,21 +765,16 @@ export class ActionEngine {
               colFooter: false,
             }
           : undefined,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      } as any,
-      wb.data.id,
+      } as PPTElement,
+      options,
+      WB_DRAW_MS,
     );
-
-    if (!options.silent) await delay(WB_DRAW_MS);
   }
 
   private async executeWbDrawLine(
     action: WbDrawLineAction,
     options: ActionExecutionOptions = {},
   ): Promise<void> {
-    const wb = this.whiteboardAPI.get();
-    if (!wb.success || !wb.data) return;
-
     // Calculate bounding box — left/top is the minimum of start/end coordinates
     const left = Math.min(action.startX, action.endX);
     const top = Math.min(action.startY, action.endY);
@@ -760,7 +783,7 @@ export class ActionEngine {
     const start: [number, number] = [action.startX - left, action.startY - top];
     const end: [number, number] = [action.endX - left, action.endY - top];
 
-    this.whiteboardAPI.addElement(
+    await this.placeElement(
       {
         id: action.elementId || '',
         type: 'line',
@@ -772,24 +795,16 @@ export class ActionEngine {
         style: action.style ?? 'solid',
         color: action.color ?? '#333333',
         points: action.points ?? ['', ''],
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      } as any,
-      wb.data.id,
+      } as PPTElement,
+      options,
+      WB_DRAW_MS,
     );
-
-    if (!options.silent) {
-      // Wait for element fade-in animation
-      await delay(WB_DRAW_MS);
-    }
   }
 
   private async executeWbDrawCode(
     action: WbDrawCodeAction,
     options: ActionExecutionOptions = {},
   ): Promise<void> {
-    const wb = this.whiteboardAPI.get();
-    if (!wb.success || !wb.data) return;
-
     const lines = codeToLines(action.code);
     const suppliedLineIds = (action as WbDrawCodeAction & { lineIds?: string[] }).lineIds;
     if (suppliedLineIds?.length === lines.length) {
@@ -798,7 +813,7 @@ export class ActionEngine {
       });
     }
 
-    this.whiteboardAPI.addElement(
+    await this.placeElement(
       {
         id: action.elementId || '',
         type: 'code',
@@ -812,22 +827,50 @@ export class ActionEngine {
         width: action.width ?? 500,
         height: action.height ?? 300,
         rotate: 0,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      } as any,
-      wb.data.id,
+      } as PPTElement,
+      options,
+      wbDrawCodeMs(lines.length),
     );
-
-    if (!options.silent) {
-      // Wait for typing animation (base 800ms + 50ms/line, capped at 3s)
-      const animMs = wbDrawCodeMs(lines.length);
-      await delay(animMs);
-    }
   }
 
   private async executeWbEditCode(
     action: WbEditCodeAction,
     options: ActionExecutionOptions = {},
   ): Promise<void> {
+    if (this.writingRuntime) {
+      const newContentLines = action.content ? action.content.split('\n') : [];
+      const suppliedLineIds = (action as WbEditCodeAction & { newLineIds?: string[] }).newLineIds;
+      const newLineIds =
+        suppliedLineIds?.length === newContentLines.length
+          ? suppliedLineIds
+          : generateLineIds(newContentLines.length);
+      const lines = newContentLines.map((content, index) => ({
+        id: newLineIds[index] ?? generateLineIds(1)[0]!,
+        content,
+      }));
+      const edit =
+        action.operation === 'delete_lines'
+          ? action.lineIds?.length
+            ? { kind: 'delete_lines' as const, lineIds: action.lineIds }
+            : null
+          : action.operation === 'replace_lines'
+            ? action.lineIds?.length
+              ? { kind: 'replace_lines' as const, lineIds: action.lineIds, lines }
+              : null
+            : action.lineId
+              ? { kind: action.operation, lineId: action.lineId, lines }
+              : null;
+      if (!edit) return;
+      if (edit.kind !== 'delete_lines' && edit.lines.length === 0) return;
+      await this.commitRuntime({
+        kind: 'code_lines_edited',
+        elementId: action.elementId,
+        edit,
+      });
+      if (!options.silent) await delay(WB_EDIT_MS);
+      return;
+    }
+
     const wb = this.whiteboardAPI.get();
     if (!wb.success || !wb.data) return;
 
@@ -899,6 +942,12 @@ export class ActionEngine {
     action: WbDeleteAction,
     options: ActionExecutionOptions = {},
   ): Promise<void> {
+    if (this.writingRuntime) {
+      await this.commitRuntime({ kind: 'element_deleted', elementId: action.elementId });
+      if (!options.silent) await delay(WB_DELETE_MS);
+      return;
+    }
+
     const wb = this.whiteboardAPI.get();
     if (!wb.success || !wb.data) return;
 
@@ -907,6 +956,22 @@ export class ActionEngine {
   }
 
   private async executeWbClear(options: ActionExecutionOptions = {}): Promise<void> {
+    if (this.writingRuntime) {
+      const count =
+        useCanvasStore.getState().runtimeWhiteboardProjection?.whiteboard?.elements.length ?? 0;
+      if (count === 0) return;
+      if (!options.silent) {
+        useCanvasStore.getState().setWhiteboardClearing(true);
+        await delay(wbClearMs(count));
+      }
+      try {
+        await this.commitRuntime({ kind: 'elements_cleared' });
+      } finally {
+        useCanvasStore.getState().setWhiteboardClearing(false);
+      }
+      return;
+    }
+
     const wb = this.whiteboardAPI.get();
     if (!wb.success || !wb.data) return;
 
